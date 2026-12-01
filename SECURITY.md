@@ -20,3 +20,8 @@ does not allow distributing the code or shipping it in a product.
 
 ## Supported versions
 The latest App Store and TestFlight builds.
+
+## Privacy and your data
+A report you send is email we hold. To have it deleted, write to support@cerebro.host with the
+subject "Delete my data". We answer within 30 days. How to delete everything the app stores:
+https://v-shell.cerebro.host/privacy#delete

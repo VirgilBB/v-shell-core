@@ -42,6 +42,16 @@ live SSH tests.
 - This code has had AI-assisted security reviews and automated tests. It has not had a
   paid third-party penetration test yet.
 
+## Privacy and your data
+- v-Shell has no account and collects no data. Privacy policy: https://v-shell.cerebro.host/privacy
+- To delete everything the app stores, open Settings in v-Shell and tap Delete all data. It
+  erases your computers, saved commands, history, settings, the keys v-Shell holds and the copy
+  in your iCloud.
+- To have email you sent us deleted, write to support@cerebro.host with the subject
+  "Delete my data". We answer within 30 days. We do not ask for keys or passwords.
+- Details, including what stays after you delete the app:
+  https://v-shell.cerebro.host/privacy#delete
+
 ## Report a problem
 See [SECURITY.md](SECURITY.md).
 
