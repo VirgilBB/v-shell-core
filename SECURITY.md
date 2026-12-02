@@ -2,7 +2,8 @@
 
 ## Report a problem
 Email **support@cerebro.host** with "Security" in the subject. We reply within 2 business
-days. Please include the steps to reproduce and the v-Shell build number (Settings > About).
+days. Please include the steps to reproduce and the v-Shell version (bottom of Settings) or the
+TestFlight build number.
 
 There is no paid bug bounty. We credit reporters who want credit.
 

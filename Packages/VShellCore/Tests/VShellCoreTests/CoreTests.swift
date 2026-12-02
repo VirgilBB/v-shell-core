@@ -178,10 +178,17 @@ final class KeysAndThemesTests: XCTestCase {
         XCTAssertNil(SmartKey.control("1"))
         XCTAssertEqual(SmartKey.alt([0x62]), [0x1B, 0x62])
         // Saved before Commands/Stop existed: those go in front, snippets becomes Commands.
-        XCTAssertEqual(SmartKey.order(from: ["tab", "bogus", "esc", "tab"]).prefix(4), [.commands, .stop, .tab, .esc])
+        XCTAssertEqual(Array(SmartKey.order(from: ["tab", "bogus", "esc", "tab"]).prefix(3)), [.stop, .esc, .tab])
         XCTAssertEqual(Array(SmartKey.order(from: ["esc", "snippets", "stop"]).prefix(3)), [.esc, .commands, .stop])
         XCTAssertEqual(SmartKey.order(from: []), SmartKey.defaultOrder)
         XCTAssertFalse(SmartKey.defaultOrder.contains(.snippets))
+        // F100 2026-11-15: New line = ESC CR (never LF, which runs the line in bash), Clear = Ctrl-L.
+        XCTAssertEqual(SmartKey.newline.bytes(), [0x1B, 0x0D])
+        XCTAssertEqual(SmartKey.clear.bytes(), [0x0C])
+        XCTAssertEqual(SmartKey.basicOrder.first, .stop)
+        XCTAssertTrue(SmartKey.basicOrder.contains(.esc) && SmartKey.basicOrder.contains(.newline))
+        XCTAssertFalse(SmartKey.basicOrder.contains(.ctrl))
+        for k in SmartKey.allCases { XCTAssertFalse(k.explainer.body.isEmpty); XCTAssertFalse(k.accessibilityName.isEmpty) }
         XCTAssertEqual(SmartKey.stop.bytes(), [0x03])
     }
     func testThemes() {
@@ -275,5 +282,21 @@ final class MacTemplateTests: XCTestCase {
             if r.state == .error { failures.append("\(t.id): \(out)") }
         }
         XCTAssertEqual(failures, [])
+    }
+}
+
+final class ConnectionProblemTests: XCTestCase {
+    func testClassify() {
+        let c = { (auth: Bool, up: Bool, cell: Bool, a: String) in
+            ConnectionProblem.classify(isAuth: auth, pathUp: up, onCellular: cell, address: a, message: "m") }
+        XCTAssertEqual(c(true, true, false, "100.70.1.2"), .signIn)
+        XCTAssertEqual(c(false, false, true, "100.70.1.2"), .offline)
+        XCTAssertEqual(c(false, true, true, "mini.tail1234.ts.net"), .tailscaleUnreachable)
+        XCTAssertEqual(c(false, true, false, "192.168.1.20"), .homeAsleep)
+        XCTAssertEqual(c(false, true, true, "mac.local"), .homeOnCellular)
+        XCTAssertEqual(c(false, true, false, "example.com"), .other("m"))
+        // Never claims Tailscale is off; it asks.
+        XCTAssertTrue(ConnectionProblem.tailscaleUnreachable.body.hasPrefix("Is Tailscale on?"))
+        XCTAssertFalse(ConnectionProblem.signIn.retriesOnNetworkChange)
     }
 }

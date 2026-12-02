@@ -15,9 +15,12 @@ vulnerabilities. It is **source-available, not open source**: see [License](#lic
   this device only), key import (Ed25519 and ECDSA only), link, QR and `~/.ssh/config`
   parsing, iCloud sync sanitising (no startup commands, no hidden keypresses, no auto-run),
   the commands v-Shell runs on your computer (single-quoted, tested), metric command safety,
-  support report redaction.
+  support log redaction (addresses, user names and host names are masked as they are
+  written), and Delete all data (erases every store the app uses, then checks that
+  nothing is left).
 - `Packages/swift-nio-ssh`: Apple's swift-nio-ssh 0.15.0 (Apache 2.0) with one patch for
-  keyboard-interactive sign-in. Every change is listed in `VSHELL-PATCHES.md`.
+  keyboard-interactive sign-in. Every change is listed in `VSHELL-PATCHES.md`. Its own dependencies
+  (swift-nio, swift-atomics, swift-crypto) are pinned to exact versions.
 - `server/setup.sh`: the optional setup script on v-shell.cerebro.host. Its SHA256 is in
   `server/setup.sh.sha256`; it must match the one on the website.
 - Tests, including live tests against a real OpenSSH server in Docker.

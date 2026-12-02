@@ -22,7 +22,11 @@ public final class FileBacking: KeyValueBacking {
     }
     private func url(_ key: String) -> URL { dir.appendingPathComponent(key + ".json") }
     public func data(forKey key: String) -> Data? { try? Data(contentsOf: url(key)) }
+    /// After "Delete all data" the old stores must not write their in-memory copy back.
+    public private(set) var sealed = false
+    public func seal() { sealed = true }
     public func set(_ data: Data?, forKey key: String) {
+        if sealed { return }
         if let data { try? data.write(to: url(key), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
         else { try? FileManager.default.removeItem(at: url(key)) }
     }

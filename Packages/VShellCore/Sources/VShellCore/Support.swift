@@ -19,11 +19,21 @@ public final class SupportLog: @unchecked Sendable {
         self.lines = defaults?.stringArray(forKey: key) ?? []
     }
 
+    /// "Delete all data": forget everything and drop late lines from sessions that are still
+    /// closing, until the app starts fresh.
+    public func eraseAndPause() {
+        lock.lock(); paused = true; lines.removeAll(); lock.unlock()
+        defaults?.removeObject(forKey: key)
+    }
+    public func resume() { lock.lock(); paused = false; lock.unlock() }
+    private var paused = false
+
     public func add(_ event: String, at date: Date = Date()) {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime]
         let line = "\(f.string(from: date)) \(SupportLog.redact(event))"
         lock.lock()
+        if paused { lock.unlock(); return }
         lines.append(line)
         if lines.count > Self.maxLines { lines.removeFirst(lines.count - Self.maxLines) }
         let snapshot = lines
@@ -38,9 +48,45 @@ public final class SupportLog: @unchecked Sendable {
         defaults?.removeObject(forKey: key)
     }
 
-    /// Masks IPv4 addresses (keeps the network kind) and anything after "password".
+    /// Masks everything that can identify a computer or person, keeping only the network kind:
+    /// user@host, host names (MagicDNS, .local, domains), IPv6, IPv4, home paths, and anything
+    /// after "password". The help footer promises reports never include addresses (/fcs 2026-12-01).
     public static func redact(_ s: String) -> String {
         var out = s
+        func sub(_ pattern: String, _ template: String) {
+            guard let re = try? NSRegularExpression(pattern: pattern) else { return }
+            out = re.stringByReplacingMatches(in: out, range: NSRange(location: 0, length: (out as NSString).length),
+                                              withTemplate: template)
+        }
+        func each(_ pattern: String, _ f: (String) -> String) {
+            guard let re = try? NSRegularExpression(pattern: pattern) else { return }
+            let ns = out as NSString
+            var result = "", last = 0
+            for m in re.matches(in: out, range: NSRange(location: 0, length: ns.length)) {
+                result += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+                result += f(ns.substring(with: m.range))
+                last = m.range.location + m.range.length
+            }
+            out = result + ns.substring(from: last)
+        }
+        sub(#"(?i)(/Users|/home|/var/home)/[^/\s:'"]+"#, "$1/<user>")
+        sub(#"[A-Za-z0-9._%+-]+@(?=[A-Za-z0-9\[])"#, "<user>@")
+        // Host names: at least one dot and a label that starts with a letter (so 1.0.0 stays).
+        each(#"(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,62})\.)+(?:[a-z][a-z0-9-]{0,62})\b\.?"#) { h in
+            let l = h.lowercased()
+            if l.hasSuffix(".ts.net") || l.hasSuffix(".ts.net.") { return "<host>(tailscale)" }
+            if l.hasSuffix(".local") || l.hasSuffix(".local.") || l.hasSuffix(".lan") || l.hasSuffix(".home.arpa") { return "<host>(lan)" }
+            return "<host>"
+        }
+        // IPv6: two or more colon-separated hex groups (covers ::1, fe80::, fd7a:115c:a1e0::).
+        each(#"(?i)(?<![A-Za-z0-9])\[?(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?:%[A-Za-z0-9]+)?\]?(?![A-Za-z0-9])"#) { ip in
+            let l = ip.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            // Times like 10:42:07 are all digits with single colons: not an address.
+            guard l.contains("::") || l.contains(where: { "abcdef".contains($0) }) else { return ip }
+            if l.hasPrefix("fd7a:115c:a1e0") { return "<ipv6>(tailscale)" }
+            if l.hasPrefix("fe80") || l.hasPrefix("fd") || l.hasPrefix("fc") || l == "::1" { return "<ipv6>(lan)" }
+            return ip.filter { $0 == ":" }.count >= 2 ? "<ipv6>" : ip
+        }
         if let re = try? NSRegularExpression(pattern: #"\b(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}\b"#) {
             let ns = out as NSString
             var result = ""

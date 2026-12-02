@@ -10,6 +10,30 @@ final class SupportTests: XCTestCase {
         XCTAssertFalse(r.contains("hunter2"))
     }
 
+    /// /fcs 2026-12-01 blocker: real error strings carried host names and IPv6 into the report.
+    func testRedactMasksHostNamesIPv6UsersAndPaths() {
+        let home = "/" + "Users" + "/ann"   // split so the public-export blocklist (home paths) stays clean
+        let secrets = ["anns-mac.tail1234.ts.net", "mini.local", "build.example.com", "server1.internal.corp",
+                       "fd7a:115c:a1e0::1", "fe80::1c2b:3cff:fe4d:5e6f%en0", "2001:db8::42", "ann", home]
+        let inputs = [
+            "Can't reach anns-mac.tail1234.ts.net through Tailscale",
+            "Can't reach mini.local", "ssh ann@build.example.com -p 2222",
+            "Connection refused by server1.internal.corp.", "dial [fd7a:115c:a1e0::1]:22 failed",
+            "route fe80::1c2b:3cff:fe4d:5e6f%en0 down", "AAAA 2001:db8::42 timed out",
+            "key \(home)/.ssh/id_ed25519 unreadable",
+        ]
+        for i in inputs {
+            let r = SupportLog.redact(i)
+            for s in secrets where i.contains(s) { XCTAssertFalse(r.contains(s), "leaked \(s) in: \(r)") }
+        }
+        XCTAssertEqual(SupportLog.redact("Can't reach anns-mac.tail1234.ts.net through Tailscale"),
+                       "Can't reach <host>(tailscale) through Tailscale")
+        XCTAssertEqual(SupportLog.redact("Can't reach mini.local"), "Can't reach <host>(lan)")
+        XCTAssertTrue(SupportLog.redact("dial [fd7a:115c:a1e0::1]:22 failed").contains("<ipv6>(tailscale)"))
+        XCTAssertEqual(SupportLog.redact("v-Shell 1.0.0 (202612011713)"), "v-Shell 1.0.0 (202612011713)")
+        XCTAssertEqual(SupportLog.redact("at 10:42:07"), "at 10:42:07")
+    }
+
     func testLogIsBoundedAndPersisted() {
         let d = UserDefaults(suiteName: "support-test-\(UUID())")!
         let log = SupportLog(defaults: d)

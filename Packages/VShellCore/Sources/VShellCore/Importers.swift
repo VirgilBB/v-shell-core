@@ -169,3 +169,62 @@ public enum ComputerHint {
         return "desktopcomputer"
     }
 }
+
+/// Why a session isn't connected, in words the banner can act on (F100 2026-11-15).
+/// v-Shell never claims to know Tailscale's state: a Tailscale address that doesn't answer
+/// while the internet works is phrased as a question.
+public enum ConnectionProblem: Equatable, Sendable {
+    case offline
+    case tailscaleUnreachable
+    case homeAsleep
+    case homeOnCellular
+    case signIn
+    case other(String)
+
+    public static func classify(isAuth: Bool, pathUp: Bool, onCellular: Bool, address: String, message: String) -> ConnectionProblem {
+        if isAuth { return .signIn }
+        if !pathUp { return .offline }
+        if NetworkHint.isTailscale(address) { return .tailscaleUnreachable }
+        if NetworkHint.isPrivateLAN(address) { return onCellular ? .homeOnCellular : .homeAsleep }
+        return .other(message)
+    }
+
+    /// Network problems fix themselves when the network changes; sign-in problems don't.
+    public var retriesOnNetworkChange: Bool { self != .signIn }
+
+    public func title(name: String) -> String {
+        switch self {
+        case .offline: return "No internet connection"
+        case .tailscaleUnreachable: return "Can't reach \(name) through Tailscale"
+        case .homeAsleep: return "\(name) isn't answering"
+        case .homeOnCellular: return "\(name) only works on your home Wi-Fi"
+        case .signIn: return "\(name) didn't accept the sign-in"
+        case .other: return "Can't reach \(name)"
+        }
+    }
+
+    public var body: String {
+        switch self {
+        case .offline: return "v-Shell will reconnect when you're back online."
+        case .tailscaleUnreachable: return "Is Tailscale on? Turn it on in the Tailscale app, then come back."
+        case .homeAsleep: return "It may be asleep or off, or this isn't your home Wi-Fi. Wake it, then try again."
+        case .homeOnCellular: return "You're on cellular. Join your home Wi-Fi, or set it up to work away from home."
+        case .signIn: return "The password or key isn't allowed on this computer."
+        case .other: return "It didn't answer. Check that it's on, and if you use a VPN to reach it, that the VPN is on. Then try again."
+        }
+    }
+
+    /// The raw error, shown small under the body (and sent to Get help), never as the body.
+    public var detail: String? { if case .other(let m) = self, !m.isEmpty { return m }; return nil }
+
+    public var symbol: String {
+        switch self {
+        case .offline: return "wifi.slash"
+        case .tailscaleUnreachable: return "network.slash"
+        case .homeAsleep: return "moon.zzz"
+        case .homeOnCellular: return "antenna.radiowaves.left.and.right"
+        case .signIn: return "lock.trianglebadge.exclamationmark"
+        case .other: return "exclamationmark.circle"
+        }
+    }
+}

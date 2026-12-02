@@ -7,6 +7,9 @@ public protocol SecretStore: AnyObject {
     func get(_ id: String) -> Data?
     func set(_ data: Data, for id: String) throws
     func delete(_ id: String)
+    /// Every item this store holds ("Delete all data").
+    func deleteAll()
+    var allIDs: [String] { get }
 }
 
 public final class MemorySecretStore: SecretStore {
@@ -15,6 +18,8 @@ public final class MemorySecretStore: SecretStore {
     public func get(_ id: String) -> Data? { items[id] }
     public func set(_ data: Data, for id: String) throws { items[id] = data }
     public func delete(_ id: String) { items[id] = nil }
+    public func deleteAll() { items.removeAll() }
+    public var allIDs: [String] { Array(items.keys) }
 }
 
 /// Generic-password Keychain items, this device only, after first unlock
@@ -41,6 +46,26 @@ public final class KeychainSecretStore: SecretStore {
         guard st == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(st)) }
     }
     public func delete(_ id: String) { SecItemDelete(base(id) as CFDictionary) }
+
+    /// All items of this service, in every state (synced or not). No access group is named, so the
+    /// query covers each group the app is entitled to; the app has only its own.
+    private var allQuery: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrSynchronizable as String: kSecAttrSynchronizableAny]
+    }
+    public func deleteAll() {
+        // macOS deletes one match per call unless told otherwise; iOS deletes all. Loop for both.
+        for _ in 0..<64 where SecItemDelete(allQuery as CFDictionary) == errSecSuccess {}
+    }
+    public var allIDs: [String] {
+        var q = allQuery
+        q[kSecReturnAttributes as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitAll
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let items = out as? [[String: Any]] else { return [] }
+        return items.compactMap { $0[kSecAttrAccount as String] as? String }
+    }
 }
 
 public enum SSHWire {
@@ -83,6 +108,18 @@ public final class KeyManager {
     public static func openSSHPublicKey(_ pub: Curve25519.Signing.PublicKey, comment: String) -> String {
         let blob = SSHWire.string("ssh-ed25519") + SSHWire.string(pub.rawRepresentation)
         return "ssh-ed25519 \(blob.base64EncodedString()) \(comment)"
+    }
+
+    /// A command that removes a public key from ~/.ssh/authorized_keys on a computer (macOS and
+    /// Linux sed). It matches the key itself, so the comment and options on the line do not matter.
+    /// nil unless the line is `type base64 [comment]` with a plain base64 key.
+    public static func removalCommand(forOpenSSHLine line: String) -> String? {
+        let parts = line.split(separator: " ")
+        guard parts.count >= 2 else { return nil }
+        let blob = String(parts[1])
+        let base64 = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=")
+        guard blob.count >= 40, blob.allSatisfy(base64.contains), Data(base64Encoded: blob) != nil else { return nil }
+        return "sed -i.bak '\\|\(blob)|d' ~/.ssh/authorized_keys && rm ~/.ssh/authorized_keys.bak"
     }
 
     /// OpenSSH-style SHA256 fingerprint of any `type base64 [comment]` line.
