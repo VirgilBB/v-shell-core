@@ -190,7 +190,7 @@ public enum AIHelpPrompt {
             p.append("My computer only accepts keys. Add this device's public key to ~/.ssh/authorized_keys for my user, from a computer that can already log in, with the right permissions (700 on ~/.ssh, 600 on the file). This is a public key, safe to share:")
             p.append(c.devicePublicKey ?? "(open v-Shell > Settings > This device's key, and copy it here)")
         case .tmux:
-            p.append("Install tmux on my computer so long jobs and coding agents keep running when my phone disconnects. v-Shell re-attaches automatically to a tmux session named \"vshell\" when \"Keep sessions alive\" is on.")
+            p.append("Install tmux on my computer so long jobs and coding agents keep running when my phone disconnects. v-Shell re-attaches to a tmux session named \"vshell\" when \"Keep sessions alive\" is on.")
         case .tailscale: break
         }
         p.append("")

@@ -43,7 +43,10 @@ public final class CommandHistory: @unchecked Sendable {
     }
 
     public static func looksLikeSecretPrompt(_ line: String) -> Bool {
-        line.range(of: #"(?i)(password|passphrase|passcode|pin|token|secret)[^:]*:\s*$"#, options: .regularExpression) != nil
+        // Whole words only ("opinion", "Shipping" are not PIN prompts) and the common non-English
+        // words (QA-51 2026-12-06). Colon or full-width colon at the end of the line.
+        line.range(of: #"(?i)(?<![\p{L}])(password|passwort|kennwort|passwd|passphrase|passcode|pin|token|secret|otp|2fa|verification code|one-time code|mot de passe|code de v\p{L}rification|contrase\p{L}a|senha|wachtwoord|parola|has\p{L}o|пароль|密码|パスワード|비밀번호)(?![\p{L}])[^:：]*[:：]\s*$"#,
+                   options: .regularExpression) != nil
     }
 }
 

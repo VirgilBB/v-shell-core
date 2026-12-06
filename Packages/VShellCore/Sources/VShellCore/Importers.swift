@@ -179,6 +179,8 @@ public enum ConnectionProblem: Equatable, Sendable {
     case homeAsleep
     case homeOnCellular
     case signIn
+    /// The computer answered with a different identity than the one saved (QA-02 2026-12-06).
+    case identityChanged
     case other(String)
 
     public static func classify(isAuth: Bool, pathUp: Bool, onCellular: Bool, address: String, message: String) -> ConnectionProblem {
@@ -190,7 +192,7 @@ public enum ConnectionProblem: Equatable, Sendable {
     }
 
     /// Network problems fix themselves when the network changes; sign-in problems don't.
-    public var retriesOnNetworkChange: Bool { self != .signIn }
+    public var retriesOnNetworkChange: Bool { self != .signIn && self != .identityChanged }
 
     public func title(name: String) -> String {
         switch self {
@@ -199,6 +201,7 @@ public enum ConnectionProblem: Equatable, Sendable {
         case .homeAsleep: return "\(name) isn't answering"
         case .homeOnCellular: return "\(name) only works on your home Wi-Fi"
         case .signIn: return "\(name) didn't accept the sign-in"
+        case .identityChanged: return "\(name)'s identity changed"
         case .other: return "Can't reach \(name)"
         }
     }
@@ -210,6 +213,7 @@ public enum ConnectionProblem: Equatable, Sendable {
         case .homeAsleep: return "It may be asleep or off, or this isn't your home Wi-Fi. Wake it, then try again."
         case .homeOnCellular: return "You're on cellular. Join your home Wi-Fi, or set it up to work away from home."
         case .signIn: return "The password or key isn't allowed on this computer."
+        case .identityChanged: return "v-Shell didn't connect. This happens when the computer was reinstalled, or when someone on this network is pretending to be it. If you didn't change the computer, don't continue."
         case .other: return "It didn't answer. Check that it's on, and if you use a VPN to reach it, that the VPN is on. Then try again."
         }
     }
@@ -224,7 +228,47 @@ public enum ConnectionProblem: Equatable, Sendable {
         case .homeAsleep: return "moon.zzz"
         case .homeOnCellular: return "antenna.radiowaves.left.and.right"
         case .signIn: return "lock.trianglebadge.exclamationmark"
+        case .identityChanged: return "exclamationmark.shield"
         case .other: return "exclamationmark.circle"
         }
+    }
+}
+
+/// A computer added by its address (often a pasted Tailscale 100.x) shows that address as its tab
+/// name. Owner 2026-12-04: "make the name more standard ... a generic name and then allow users to
+/// edit". After the first connect v-Shell asks the computer its own name, read-only; else "Computer".
+public enum ComputerNaming {
+    /// Mac: the name in Sharing settings. Linux and others: the short hostname. Prints, changes nothing.
+    public static let command = "scutil --get ComputerName 2>/dev/null || hostname -s 2>/dev/null || hostname"
+    public static let generic = "Computer"
+
+    /// True when the name is still an address, i.e. the user never named it.
+    public static func needsName(_ host: Host) -> Bool {
+        let n = host.name.trimmingCharacters(in: .whitespaces).lowercased()
+        return n.isEmpty || n == host.hostname.lowercased() || n == host.awayAddress?.lowercased() || looksLikeAddress(n)
+    }
+
+    static func looksLikeAddress(_ s: String) -> Bool {
+        if s.hasSuffix(".ts.net") || s.contains(":") { return true }   // MagicDNS, IPv6 / fe80
+        let parts = s.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts.allSatisfy { Int($0).map { (0...255).contains($0) } ?? false }
+    }
+
+    /// First line of the reply, printable, at most 32 characters; nil when unusable.
+    public static func parse(_ output: String) -> String? {
+        guard let line = output.split(whereSeparator: \.isNewline).first else { return nil }
+        let clean = String(String.UnicodeScalarView(line.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F && !(0x80...0x9F).contains($0.value) }))
+            .trimmingCharacters(in: .whitespaces)
+        guard !clean.isEmpty, !looksLikeAddress(clean.lowercased()), clean.lowercased() != "localhost" else { return nil }
+        return String(clean.prefix(32))
+    }
+
+    /// "Computer", "Computer 2"... never the same as another saved computer's name.
+    public static func unique(_ base: String, existing: [String]) -> String {
+        let taken = Set(existing.map { $0.lowercased() })
+        if !taken.contains(base.lowercased()) { return base }
+        var i = 2
+        while taken.contains("\(base) \(i)".lowercased()) { i += 1 }
+        return "\(base) \(i)"
     }
 }

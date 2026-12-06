@@ -117,7 +117,7 @@ public enum CommandSafety {
         if cmd.isEmpty { return "empty" }
         if cmd.count > 400 { return "too long" }
         if cmd.unicodeScalars.contains(where: { $0.value < 0x20 && $0 != "\t" }) { return "control characters or several lines" }
-        for bad in ["`", "$(", "${", "<(", ">(", ";", "<", "&>", ">>"] where cmd.contains(bad) { return "uses \(bad)" }
+        for bad in ["`", "$(", "${", "<(", ">(", ";", "<", "&>", ">>", "#("] where cmd.contains(bad) { return "uses \(bad)" }
         let c = cmd.replacingOccurrences(of: "2>/dev/null", with: " ")
         if c.contains(">") { return "writes to a file" }
         guard let lists = split(c) else { return "unbalanced quotes or a shell feature v-Shell does not allow" }
@@ -186,6 +186,8 @@ public enum CommandSafety {
             if !args.allSatisfy({ ["-H", "-A", "-i", "-a", "-x", "--health", "--attributes", "--info"].contains($0) || $0.hasPrefix("/dev/") }) { return "smartctl may only read health" }
         case "ip":
             if let bad = args.first(where: { ["add", "del", "delete", "set", "flush", "change", "replace", "append", "exec", "netns", "-batch", "-b", "-force"].contains($0) }) { return "ip \(bad) changes things" }
+            // Short verbs (ip a a, ip r a) slip past the word list: the verb after the object must read.
+            if plain.count >= 2, !["show", "sh", "s", "list", "ls", "lst", "get"].contains(plain[1]) { return "ip may only show" }
         case "ss":
             if args.contains(where: { $0 == "--kill" || ($0.hasPrefix("-") && !$0.hasPrefix("--") && $0.contains("K")) }) { return "ss -K closes connections" }
         case "curl":
@@ -198,11 +200,14 @@ public enum CommandSafety {
             if let bad = args.first(where: { ["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"].contains($0) }) { return "find \(bad) is not allowed" }
         case "awk":
             if args.contains(where: { $0 == "-f" || $0.hasPrefix("-f") }) { return "awk -f is not allowed" }
+            // gawk: -i inplace rewrites files, -l/-E/--include/--load/--exec load code.
+            if args.contains(where: { a in ["-i", "-l", "-E", "--include", "--load", "--exec", "--file"].contains { a == $0 || a.hasPrefix($0) } }) { return "awk may only print" }
             if args.contains(where: { a in ["system", "getline", "|", "close(", "fflush"].contains { a.contains($0) } }) { return "awk may only print" }
         case "sed":
             return sedProblem(args)
         case "sort":
             if args.contains(where: { $0.hasPrefix("-o") || $0.hasPrefix("--output") || $0 == "-T" }) { return "sort -o writes a file" }
+            if args.contains(where: { $0.hasPrefix("--compress-program") || $0.hasPrefix("--temporary-directory") }) { return "sort may only sort" }
         case "uniq":
             if !plain.isEmpty { return "uniq may only read a pipe" }
         case "head", "tail":

@@ -35,9 +35,10 @@ public enum RemoteCommands {
     /// Attach-or-create tmux; if tmux is missing, a normal login shell.
     /// Sent as the exec command so a reconnect lands back in the same session.
     /// Homebrew paths are added because macOS non-interactive exec has a minimal PATH.
-    /// Attach or create. With `plain` (default) and no tmux config of the user's own, the session
-    /// hides tmux's status line and turns mouse on (scrollback works by swiping). Session-scoped
-    /// options only: the user's files and global tmux settings are never touched.
+    /// Attach or create. With `plain` (default) the session hides tmux's status line, even when the
+    /// user has their own tmux config (a desktop status bar sat above the phone keyboard, owner
+    /// 2026-12-03). Mouse is turned on only when there is no user config, so their own choice holds.
+    /// Session-scoped options only: the user's files and global tmux settings are never touched.
     /// `startup` (e.g. `cd ~/code/app && claude`) runs only when the session is CREATED: with -A
     /// tmux ignores the command when the session already exists, so a reconnect never types it into
     /// a running agent. A shell follows it so the session survives the program exiting.
@@ -46,10 +47,16 @@ public enum RemoteCommands {
         let first = startup.trimmingCharacters(in: .whitespacesAndNewlines)
         let attach = first.isEmpty ? "tmux new-session -A -s \(s)"
             : "tmux new-session -A -s \(s) " + ShellQuote.quote(first + "; exec \"${SHELL:-/bin/sh}\" -l")
+        // Always keep v-Shell's session alive while the phone is away: a user config with
+        // `destroy-unattached on` killed it the moment iOS closed the app (owner's MacBook, 2026-12-03).
+        let keep = " \\; set-option destroy-unattached off"
+        // The yellow [12/345] box tmux shows top-right while scrolling back (owner 2026-12-04: "I don't
+        // think we need that"). -q: tmux before 3.4 has no such option and must not abort the chain.
+        let hidePos = " \\; set-option -q copy-mode-position-format ''"
         let start = plain
-            ? "if [ -f ~/.tmux.conf ] || [ -f \"${XDG_CONFIG_HOME:-$HOME/.config}/tmux/tmux.conf\" ]; then exec \(attach); "
-              + "else exec \(attach) \\; set-option status off \\; set-option mouse on; fi"
-            : "exec \(attach)"
+            ? "if [ -f ~/.tmux.conf ] || [ -f \"${XDG_CONFIG_HOME:-$HOME/.config}/tmux/tmux.conf\" ]; then exec \(attach)\(keep) \\; set-option status off\(hidePos); "
+              + "else exec \(attach)\(keep) \\; set-option status off\(hidePos) \\; set-option mouse on; fi"
+            : "exec \(attach)\(keep) \\; set-option -u status \\; set-option -qu copy-mode-position-format"   // undo our hides; their config takes over
         return "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"; "
             + "if command -v tmux >/dev/null 2>&1; then \(start); "
             + "else echo 'v-Shell: tmux not found, opening a normal shell (sessions will not survive disconnects).'; "

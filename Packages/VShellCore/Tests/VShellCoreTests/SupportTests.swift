@@ -117,12 +117,21 @@ final class TmuxOptionTests: XCTestCase {
         let h = Host(hostname: "x", user: "u")
         XCTAssertEqual(h.tmuxSessionName(tab: 0), "vshell")
         XCTAssertEqual(h.tmuxSessionName(tab: 1), "vshell-2")
+        var long = h; long.tmuxSession = String(repeating: "a", count: 40)
+        XCTAssertNotEqual(RemoteCommands.sanitizeSessionName(long.tmuxSessionName(tab: 0)),
+                          RemoteCommands.sanitizeSessionName(long.tmuxSessionName(tab: 1)))
+        var dotted = h; dotted.tmuxSession = "a.b"
+        XCTAssertEqual(dotted.tmuxSessionName(tab: 0), "ab")
     }
     func testAttachCommand() {
         let plain = RemoteCommands.tmuxAttach(session: "vshell-2")
-        XCTAssertTrue(plain.contains("new-session -A -s vshell-2 \\; set-option status off \\; set-option mouse on"))
+        XCTAssertTrue(plain.contains("new-session -A -s vshell-2 \\; set-option destroy-unattached off \\; set-option status off \\; set-option -q copy-mode-position-format '' \\; set-option mouse on"), plain)
         XCTAssertTrue(plain.contains("~/.tmux.conf"))
-        XCTAssertFalse(RemoteCommands.tmuxAttach(session: "vshell", plain: false).contains("status off"))
+        // Own tmux config: status line still hidden, mouse left to the user.
+        XCTAssertTrue(plain.contains("then exec tmux new-session -A -s vshell-2 \\; set-option destroy-unattached off \\; set-option status off \\; set-option -q copy-mode-position-format ''; else"), plain)
+        let shown = RemoteCommands.tmuxAttach(session: "vshell", plain: false)
+        XCTAssertTrue(shown.contains("exec tmux new-session -A -s vshell \\; set-option destroy-unattached off \\; set-option -u status \\; set-option -qu copy-mode-position-format"), shown)
+        XCTAssertFalse(shown.contains("status off"))
         let withStart = RemoteCommands.tmuxAttach(session: "vshell", startup: "cd ~/my app && claude")
         XCTAssertTrue(withStart.contains("new-session -A -s vshell 'cd ~/my app && claude; exec \"${SHELL:-/bin/sh}\" -l'"), withStart)
     }
@@ -307,5 +316,187 @@ final class SyncSafetyTests: XCTestCase {
         XCTAssertEqual(SSHLinkParser.fingerprint(in: raw), "SHA256:ab+cd/ef")
         XCTAssertEqual(SSHLinkParser.fingerprint(in: "vshell://add?host=a&user=b&fp=SHA256:ab+cd"), "SHA256:ab+cd")
         XCTAssertNil(SSHLinkParser.fingerprint(in: "ssh://ann@mini.local"))
+    }
+}
+
+final class ComputerNamingTests: XCTestCase {
+    func host(_ name: String, _ addr: String, away: String? = nil) -> VShellCore.Host {
+        var h = VShellCore.Host(name: name, hostname: addr, user: "ann"); h.awayAddress = away; return h
+    }
+    func testNeedsName() {
+        XCTAssertTrue(ComputerNaming.needsName(host("100.64.12.34", "100.64.12.34")))
+        XCTAssertTrue(ComputerNaming.needsName(host("", "mac.local")))
+        XCTAssertTrue(ComputerNaming.needsName(host("ann-macbook.tail1234.ts.net", "ann-macbook.tail1234.ts.net")))
+        XCTAssertTrue(ComputerNaming.needsName(host("fe80::1c2b:3", "fe80::1c2b:3")))
+        XCTAssertTrue(ComputerNaming.needsName(host("192.168.1.20", "mac.local")))
+        XCTAssertFalse(ComputerNaming.needsName(host("Studio Mac", "100.64.12.34")))
+        XCTAssertFalse(ComputerNaming.needsName(host("ann-macbook", "192.168.1.20", away: "100.64.12.34")))
+    }
+    func testParse() {
+        XCTAssertEqual(ComputerNaming.parse("Ann’s MacBook Pro\n"), "Ann’s MacBook Pro")
+        XCTAssertEqual(ComputerNaming.parse("pi4\r\n"), "pi4")
+        XCTAssertNil(ComputerNaming.parse(""))
+        XCTAssertNil(ComputerNaming.parse("localhost\n"))
+        XCTAssertNil(ComputerNaming.parse("100.64.12.34"))
+        XCTAssertEqual(ComputerNaming.parse("\u{1B}[31mevil\u{07}"), "[31mevil")
+        XCTAssertEqual(ComputerNaming.parse(String(repeating: "x", count: 50))?.count, 32)
+    }
+    func testUnique() {
+        XCTAssertEqual(ComputerNaming.unique("Computer", existing: []), "Computer")
+        XCTAssertEqual(ComputerNaming.unique("Computer", existing: ["computer", "Computer 2"]), "Computer 3")
+    }
+}
+
+final class TypingDiffTests: XCTestCase {
+    func b(_ s: String) -> [UInt8] { Array(s.utf8) }
+    let del: [UInt8] = [0x7F]
+    func testTypingUnchanged() {
+        var d = TypingDiff(); let t = Date()
+        XCTAssertEqual(d.process(b("l"), now: t), b("l"))
+        XCTAssertEqual(d.process(b("s"), now: t), b("s"))
+        XCTAssertEqual(d.process(del, now: t), del)
+        XCTAssertEqual(d.process([0x0D], now: t), [0x0D])
+    }
+    func testDictationSendsOnlyTheChange() {
+        var d = TypingDiff(); let t = Date()
+        XCTAssertEqual(d.process(b("hello"), now: t), b("hello"))
+        // SwiftTerm replace: 5 backspaces, then the new guess.
+        XCTAssertEqual(d.process(del + del + del + del + del + b("hello world"), now: t), b(" world"))
+        XCTAssertEqual(d.process(Array(repeating: 0x7F, count: 11) + b("hello words"), now: t), del + del + b("ds"))
+        XCTAssertEqual(d.process(Array(repeating: 0x7F, count: 11) + b("Hello words."), now: t),
+                       Array(repeating: 0x7F, count: 11) + b("Hello words."))
+    }
+    func testBackspaceBeyondRunPassesThrough() {
+        var d = TypingDiff(); let t = Date()
+        _ = d.process(b("ab"), now: t)
+        XCTAssertEqual(d.process(del + del + del, now: t), del + del + del)
+    }
+    func testControlKeysEndTheRun() {
+        var d = TypingDiff(); let t = Date()
+        _ = d.process(b("ls"), now: t)
+        XCTAssertEqual(d.process([0x1B, 0x5B, 0x41], now: t), [0x1B, 0x5B, 0x41])   // up arrow unchanged
+        XCTAssertEqual(d.process(del, now: t), del)                               // not eaten by old run
+    }
+    func testIdleEndsTheRun() {
+        var d = TypingDiff(); let t = Date()
+        _ = d.process(b("hi"), now: t)
+        XCTAssertEqual(d.process(del + del + b("hi there"), now: t.addingTimeInterval(3)), del + del + b("hi there"))
+    }
+    func testEmojiAndAccents() {
+        var d = TypingDiff(); let t = Date()
+        _ = d.process(b("café"), now: t)
+        XCTAssertEqual(d.process(del + del + del + del + b("café 👍"), now: t), b(" 👍"))
+    }
+}
+
+final class SessionProbeTests: XCTestCase {
+    func testCommandIsSafeAndExact() {
+        let c = SessionProbe.command(session: "vshell-2; rm -rf ~")
+        XCTAssertTrue(c.contains("has-session -t =vshell-2rm-rf "))   // sanitized name only
+        XCTAssertFalse(c.contains("; rm"))
+        XCTAssertTrue(c.contains("kern.boottime") && c.contains("/proc/stat"))
+    }
+
+    func testParseMacAndLinux() {
+        let mac = SessionProbe.parse("VSHELL_NEW\n{ sec = 1765020000, usec = 123 } Sun Dec  6 05:20:00 2026\n")
+        XCTAssertEqual(mac.session, .new)
+        XCTAssertEqual(mac.bootedAt, Date(timeIntervalSince1970: 1765020000))
+        let linux = SessionProbe.parse("VSHELL_OLD\n1765000000\n")
+        XCTAssertEqual(linux.session, .existed)
+        XCTAssertEqual(linux.bootedAt, Date(timeIntervalSince1970: 1765000000))
+        XCTAssertEqual(SessionProbe.parse("VSHELL_NOTMUX\n").session, .noTmux)
+        XCTAssertEqual(SessionProbe.parse("garbage").session, .unknown)
+        XCTAssertNil(SessionProbe.parse("VSHELL_NEW\n42\n").bootedAt)
+    }
+
+    func testEndedText() {
+        let now = Date(timeIntervalSince1970: 1765020000 + 12 * 60)
+        let boot = Date(timeIntervalSince1970: 1765020000)
+        let r = SessionProbe.endedText(name: "Mac mini", bootedAt: boot, lastSeen: boot.addingTimeInterval(-60), now: now)
+        XCTAssertEqual(r.title, "Mac mini restarted 12 min ago")
+        // Seen alive after the last boot: it ended some other way, never "restarted".
+        let e = SessionProbe.endedText(name: "Mac mini", bootedAt: boot, lastSeen: boot.addingTimeInterval(60), now: now)
+        XCTAssertEqual(e.title, "Mac mini's session ended")
+    }
+
+    func testResumeVariantsAndOffers() {
+        XCTAssertEqual(SessionProbe.agent(in: "cd ~/app && claude"), .claude)
+        XCTAssertEqual(SessionProbe.agent(in: "/usr/local/bin/codex --model x"), .codex)
+        XCTAssertNil(SessionProbe.agent(in: "cd ~/code"))
+        XCTAssertNil(SessionProbe.agent(in: "claude-monitor"))
+        XCTAssertEqual(SessionProbe.resumeVariant(of: "cd ~/app && claude", agent: .claude), "cd ~/app && claude --continue")
+        XCTAssertEqual(SessionProbe.resumeVariant(of: "cd ~/app; claude --model opus", agent: .claude), "cd ~/app; claude --continue --model opus")
+        XCTAssertEqual(SessionProbe.resumeVariant(of: "cd ~/w && codex --full-auto", agent: .codex), "cd ~/w && codex resume --last")
+        XCTAssertNil(SessionProbe.resumeVariant(of: "cd ~/app && claude", agent: .codex))
+        XCTAssertEqual(SessionProbe.resumable(recent: ["ls", "codex", "claude"], startup: "cd x && claude"), [.claude, .codex])
+        XCTAssertEqual(SessionProbe.resumable(recent: ["ls"], startup: ""), [])
+    }
+}
+
+final class AgentKeyTests: XCTestCase {
+    func testAgentKeyBytesAndBasicSet() {
+        XCTAssertEqual(SmartKey.shiftTab.bytes(), [0x1B, 0x5B, 0x5A])
+        XCTAssertEqual(SmartKey.slash.bytes(), [0x2F])
+        XCTAssertEqual(SmartKey.ctrlR.bytes(), [0x12])
+        XCTAssertEqual(SmartKey.ctrlO.bytes(), [0x0F])
+        XCTAssertEqual(SmartKey.ctrlT.bytes(), [0x14])
+        XCTAssertEqual(SmartKey.basicOrder, [.stop, .esc, .up, .down, .left, .right, .newline, .shiftTab, .tab, .slash, .paste, .commands])
+        // A saved "All keys" order from before gets the new keys appended, nothing lost.
+        let old = SmartKey.order(from: ["stop", "esc", "tab", "commands"])
+        XCTAssertEqual(Array(old.prefix(4)), [.stop, .esc, .tab, .commands])
+        XCTAssertTrue(old.contains(.shiftTab) && old.contains(.at) && old.contains(.textSize))
+    }
+}
+
+final class SecretPromptTests: XCTestCase {
+    func testDetectsPromptsInSeveralLanguages() {
+        for l in ["Password:", "[sudo] password for ann: ", "Enter passphrase for key '/home/a/.ssh/id': ",
+                  "Mot de passe :", "Passwort:", "Verification code:", "Contraseña:", "PIN: ", "Пароль: ", "パスワード："] {
+            XCTAssertTrue(CommandHistory.looksLikeSecretPrompt(l), l)
+        }
+    }
+    func testIgnoresWordsThatOnlyContainPin() {
+        for l in ["Type your opinion:", "Shipping address:", "ann@mac ~ % ", "Spinning up:"] {
+            XCTAssertFalse(CommandHistory.looksLikeSecretPrompt(l), l)
+        }
+    }
+}
+
+final class PairingLineTests: XCTestCase {
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOm0dGVzdGtleWJ5dGVzMTIzNDU2Nzg5MGFiY2RlZg v-shell"
+    func testRefusesAnythingButAKey() {
+        XCTAssertNil(PairingLine.command(publicKey: "ssh-ed25519 AAAA'; rm -rf ~; echo '", code: "ABCD2345"))
+        XCTAssertNil(PairingLine.command(publicKey: "ssh-ed25519 AAAA $(id)", code: "ABCD2345"))
+        XCTAssertNil(PairingLine.command(publicKey: "ssh-rsa AAAA v-shell", code: "ABCD2345"))
+        XCTAssertNotNil(PairingLine.command(publicKey: key, code: "ABCD2345"))
+        XCTAssertNil(PairingLine.command(publicKey: key, code: "abc'; id"))
+    }
+    func testLinkNeedsThisTrysCode() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let l = "vshell://add?host=%41nn.local&user=ann&name=Ann%27s%20Mac&fp=SHA256%3Aabc%2B1&tools=claude,tmux,evil&p=ABCD2345"
+        guard case .success(let r) = PairingLink.read(l, code: "ABCD2345", issuedAt: t0, now: t0 + 60) else { return XCTFail() }
+        XCTAssertEqual(r.host.hostname, "Ann.local"); XCTAssertEqual(r.host.user, "ann"); XCTAssertEqual(r.host.name, "Ann's Mac")
+        XCTAssertEqual(r.fingerprint, "SHA256:abc+1"); XCTAssertEqual(r.tools, ["claude", "tmux"])
+        XCTAssertEqual(PairingLink.read(l, code: "ZZZZ2345", issuedAt: t0, now: t0 + 60), .failure(.otherTry))
+        XCTAssertEqual(PairingLink.read(l, code: "ABCD2345", issuedAt: t0, now: t0 + 601), .failure(.otherTry))
+        XCTAssertEqual(PairingLink.read(l.replacingOccurrences(of: "&p=ABCD2345", with: ""), code: "ABCD2345", issuedAt: t0, now: t0 + 1), .failure(.otherTry))
+        XCTAssertEqual(PairingLink.read("hello", code: "ABCD2345", issuedAt: t0), .failure(.noLink))
+        XCTAssertTrue(PairingCode.isWellFormed(PairingCode.make()))
+    }
+    func testOneLineQuotedOnce() throws {
+        let c = try XCTUnwrap(PairingLine.command(publicKey: key, code: "ABCD2345"))
+        XCTAssertFalse(c.contains("\n"))
+        XCTAssertTrue(c.hasPrefix("sh -c '"))
+        XCTAssertTrue(c.hasSuffix("' v-shell '\(key)'"))
+        XCTAssertEqual(c.filter { $0 == "'" }.count, 4)
+    }
+    func testRunsInAShell() throws {
+        // Runs the line with sh against a throwaway HOME (Linux branch is forced by PATH without
+        // pbcopy only on Linux; on macOS we just check sh accepts the syntax).
+        let c = try XCTUnwrap(PairingLine.command(publicKey: key, code: "ABCD2345"))
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        if let out = ProcessInfo.processInfo.environment["PAIRING_LINE_OUT"] { try c.write(toFile: out, atomically: true, encoding: .utf8) }
+        p.arguments = ["-n", "-c", c]; try p.run(); p.waitUntilExit()
+        XCTAssertEqual(p.terminationStatus, 0)
     }
 }

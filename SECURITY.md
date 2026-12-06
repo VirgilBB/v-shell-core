@@ -3,9 +3,12 @@
 ## Report a problem
 Email **support@cerebro.host** with "Security" in the subject. We reply within 2 business
 days. Please include the steps to reproduce and the v-Shell version (bottom of Settings) or the
-TestFlight build number.
+TestFlight build number. You can also use Report a vulnerability on this repository's Security tab.
 
 There is no paid bug bounty. We credit reporters who want credit.
+
+## Scope
+In scope: the code in this repository and server/setup.sh. The app screens are not published; report what you see in the app the same way.
 
 ## Safe harbor
 If you test in good faith, against your own devices and computers, without touching other

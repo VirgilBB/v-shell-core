@@ -84,10 +84,16 @@ public final class KeyManager {
 
     public func hasKey(_ id: String = defaultKeyID) -> Bool { store.get(id) != nil }
 
-    /// Returns the existing key or makes one.
+    public struct NotADeviceKey: Error, LocalizedError {
+        public var errorDescription: String? { "This computer signs in with a key you imported, so there is no device key to add." }
+    }
+
+    /// Returns the existing key or makes one. Never overwrites a secret it can't read as its own
+    /// key: an imported provider key under this id would be lost (QA-13 2026-12-06).
     @discardableResult
     public func ensureKey(_ id: String = defaultKeyID) throws -> Curve25519.Signing.PrivateKey {
         if let k = privateKey(id) { return k }
+        if store.get(id) != nil { throw NotADeviceKey() }
         let k = Curve25519.Signing.PrivateKey()
         try store.set(k.rawRepresentation, for: id)
         return k

@@ -5,7 +5,7 @@ set -e
 dir=$(cd "$(dirname "$0")" && pwd)
 docker build -q -t vshell-test-sshd "$dir/test-sshd" >/dev/null
 docker rm -f vshell-test-sshd >/dev/null 2>&1 || true
-docker run -d --name vshell-test-sshd -p 127.0.0.1:2222:22 vshell-test-sshd >/dev/null
+docker run -d --name vshell-test-sshd --hostname Anns-Mac-mini -p 127.0.0.1:2222:22 vshell-test-sshd >/dev/null
 # Second server like macOS: keyboard-interactive only, on 2223.
 docker build -q -t vshell-test-sshd-kbd "$dir/test-sshd-kbd" >/dev/null
 docker rm -f vshell-test-sshd-kbd >/dev/null 2>&1 || true

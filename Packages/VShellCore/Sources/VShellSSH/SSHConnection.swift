@@ -337,6 +337,28 @@ public final class SSHConnection: @unchecked Sendable {
         if !ok { throw SSHError.channelFailed("request refused") }
     }
 
+    /// Runs a command with a hard time limit (QA-16/46 2026-12-06). A task-group race can't do
+    /// this: the exec below waits on an NIO future that ignores Swift cancellation, so the group
+    /// would still wait for it. Here the caller is released when the timer fires.
+    public func exec(_ command: String, timeout seconds: Double) async throws -> (status: Int?, output: String) {
+        let once = Once()
+        return try await withCheckedThrowingContinuation { cont in
+            let work = Task {
+                do { let r = try await self.exec(command); if once.claim() { cont.resume(returning: r) } }
+                catch { if once.claim() { cont.resume(throwing: error) } }
+            }
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                if once.claim() { work.cancel(); cont.resume(throwing: SSHError.channelFailed("timed out after \(Int(seconds)) s")) }
+            }
+        }
+    }
+
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock(); private var done = false
+        func claim() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
+    }
+
     /// Runs a command without a PTY and collects stdout. Used for key install.
     public func exec(_ command: String) async throws -> (status: Int?, output: String) {
         let handler = SessionHandler()

@@ -37,6 +37,7 @@ final class SecurityTests: XCTestCase {
             "sed -n 's/foo/bar/gp' /proc/cpuinfo | head -1",
             "pgrep -c nginx || true",
             "ls /var/log | wc -l",
+            "ip -4 addr show", "ip a", "ip route get 1.1.1.1", "tmux ls",
         ] { XCTAssertNil(CommandSafety.problem(in: ok), ok) }
     }
 
@@ -53,6 +54,9 @@ final class SecurityTests: XCTestCase {
             "curl -s -o /tmp/x -w '%{http_code}' https://x.y", "docker exec a id", "systemctl restart nginx",
             "uptime &", "(id)", "r\\m -rf ~", "'r''m' -rf ~", "uptime\nrm -rf ~", "ip link set eth0 down", "ss -K",
             "sysctl -w kern.x=1", "tail -f /var/log/syslog",
+            // audit 2026-12-03 L4
+            "tmux ls -F 'a#(sh /tmp/a)'", "awk -i inplace '{print}' .profile", "awk -l filefuncs 'BEGIN{}'",
+            "awk --load=x '{print}'", "ls | sort --compress-program=id", "ip a a 1.2.3.4/24 dev eth0", "ip r a default via 1.2.3.4",
         ] { XCTAssertFalse(CommandSafety.isReadOnly(bad), bad) }
     }
 

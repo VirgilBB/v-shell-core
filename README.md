@@ -1,66 +1,93 @@
-<p align="center"><img src="img/v-shell-logo.png" width="456" alt="&gt;_ v-Shell"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="img/v-shell-logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="img/v-shell-logo-light.png">
+    <img src="img/v-shell-logo-light.png" width="340" alt="&gt;_ v-Shell">
+  </picture>
+</p>
 
 # v-Shell security core
 
-This is the security-relevant code of [v-Shell](https://v-shell.cerebro.host), an SSH terminal for
-iPhone and iPad. It is published so anyone can read it, run its tests and look for
-vulnerabilities. It is **source-available, not open source**: see [License](#license).
+The code in [v-Shell](https://v-shell.cerebro.host) that decides whom to trust: the SSH client, host-key checks, keys, pairing, sync sanitising and data deletion. v-Shell is an SSH terminal for iPhone and iPad. This copy matches App Store build **202612061831** (tag `build-202612061831`).
+
+[Website](https://v-shell.cerebro.host) | [Security page](https://v-shell.cerebro.host/security) | [Report a problem](SECURITY.md) | [Privacy](https://v-shell.cerebro.host/privacy)
+
+> [!IMPORTANT]
+> Source-available, not open source. You may read, run and test this code and do security research on it. You may not redistribute it or ship it in a product. See [License](#license).
+
+## Claims and where to check them
+Each claim points to the file that makes it true and the tests that check it. "No test yet" means the code is there and a test is not.
+
+| Claim | Code | Tests |
+|---|---|---|
+| Nothing is sent before the computer's identity is checked. First use always asks. | [SSHConnection.swift](Packages/VShellCore/Sources/VShellSSH/SSHConnection.swift), [Policies.swift](Packages/VShellCore/Sources/VShellCore/Policies.swift) | `testFirstUseIsNeverSilent` (live), `testHostKeyTrust` |
+| A changed host key stops the connection. It is never learned. | same | `testHostKeyTrust`, `testKeySetupThenShellAndTOFU` (live) |
+| A second address (for example Tailscale) accepts the key already known for that computer and no other. | [SSHConnection.swift](Packages/VShellCore/Sources/VShellSSH/SSHConnection.swift) | No test yet |
+| Channels the server opens (forwarding, X11, agent) are refused. | [SSHConnection.swift](Packages/VShellCore/Sources/VShellSSH/SSHConnection.swift) | No test yet |
+| Command output is capped at 256 KB. Commands have a time limit. | [SSHConnection.swift](Packages/VShellCore/Sources/VShellSSH/SSHConnection.swift) | No test yet |
+| Keys are Ed25519, made on the device and kept in the Keychain for this device after first unlock. | [KeyManager.swift](Packages/VShellCore/Sources/VShellCore/KeyManager.swift) | `testKeyGenerationIsStableAndFormatted`, `testKnownVectorFingerprint` |
+| Key import takes Ed25519 and ECDSA. Everything else is refused. | [KeyImport.swift](Packages/VShellCore/Sources/VShellCore/KeyImport.swift) | `testKeyImportECDSAAndRejections`, `testImportedECDSAKeyLogsIn` (live) |
+| Commands v-Shell runs on your computer are single-quoted. | [ShellQuote.swift](Packages/VShellCore/Sources/VShellCore/ShellQuote.swift) | `testQuote`, `testInstallCommandRunsInRealShellAndIsIdempotent`, `testTmuxSanitize` |
+| Metric commands must be read-only. | [Metrics.swift](Packages/VShellCore/Sources/VShellCore/Metrics.swift) | `testSafety`, `testDangerousRejected` |
+| Links, QR codes and `~/.ssh/config` are parsed into a computer and nothing runs. | [Importers.swift](Packages/VShellCore/Sources/VShellCore/Importers.swift) | `testLinks`, `testSSHConfig`, `testFingerprintInSetupLink` |
+| iCloud sync drops startup commands and hidden keypresses. | [Storage.swift](Packages/VShellCore/Sources/VShellCore/Storage.swift) | `testMergeStripsRunnableContent`, `testMergeStripsHiddenKeypresses` |
+| The support log masks addresses, user names and host names as it is written. | [Support.swift](Packages/VShellCore/Sources/VShellCore/Support.swift) | `testRedactMasksHostNamesIPv6UsersAndPaths`, `testReportHasNoAddresses` |
+| Delete all data erases keys first, then every store, and finishes after a crash. | [DataWipe.swift](Packages/VShellCore/Sources/VShellCore/DataWipe.swift) | `testKeysAreErasedBeforeAnythingElse`, `testCrashAfterAnyStepIsFinishedAtNextLaunch` |
+| The pairing line accepts a v-Shell public key and nothing else. | [PairingLine.swift](Packages/VShellCore/Sources/VShellCore/PairingLine.swift) | `testRefusesAnythingButAKey`, `testOneLineQuotedOnce`, `testRunsInAShell` |
+| A pairing link needs this attempt's one-time code and expires after 10 minutes. | [PairingLine.swift](Packages/VShellCore/Sources/VShellCore/PairingLine.swift) | `testLinkNeedsThisTrysCode` |
+| The session check before re-attaching a tab changes nothing on the computer. | [SessionProbe.swift](Packages/VShellCore/Sources/VShellCore/SessionProbe.swift) | `testCommandIsSafeAndExact`, `testParseMacAndLinux` |
+| Dictation sends the changed text. Typing, control keys and escape sequences pass through unchanged. | [TypingDiff.swift](Packages/VShellCore/Sources/VShellCore/TypingDiff.swift) | `testTypingUnchanged`, `testDictationSendsOnlyTheChange`, `testControlKeysEndTheRun` |
+| `server/setup.sh` is the script on the website. | [setup.sh.sha256](server/setup.sh.sha256) | Compare with the hash on the security page |
+
+## Pair your Mac without a password
+v-Shell builds one line on the phone. You paste it into Terminal on your Mac. The line:
+
+1. Adds this phone's public key to `~/.ssh/authorized_keys` if it is not there. The key must match a strict pattern before it goes into the line. It is passed as `$1`, so the script has no quoting to get wrong.
+2. Checks that Remote Login is on. If it is off, it opens System Settings and stops.
+3. Reads the computer's host-key fingerprint from `/etc/ssh/ssh_host_ed25519_key.pub`.
+4. Notes whether `claude`, `codex` and `tmux` are installed.
+5. Puts a `vshell://add` link on the clipboard, or prints it on a computer without `pbcopy`. The link holds the address, user name, computer name, fingerprint, that tool list and an 8-character one-time code.
+
+v-Shell accepts the link if it carries the code this phone put in the line and is less than 10 minutes old. A web page that writes to your clipboard cannot know the code, so it cannot plant a fake computer.
+
+The line uses no sudo and downloads nothing. The one connection it opens is a check of port 22 on the Mac itself (127.0.0.1). Your computer's password never reaches the phone.
 
 ## What is here
-- `Packages/VShellCore/Sources/VShellSSH`: the SSH client. Host-key checks (no silent trust
-  on first use), the second-address rule (a Tailscale address only accepts the key already
-  known for that computer), sign-in order (nothing is sent before the server's identity is
-  checked), refused server-opened channels, output limits.
-- `Packages/VShellCore/Sources/VShellCore`: keys (Ed25519 made on the device, Keychain,
-  this device only), key import (Ed25519 and ECDSA only), link, QR and `~/.ssh/config`
-  parsing, iCloud sync sanitising (no startup commands, no hidden keypresses, no auto-run),
-  the commands v-Shell runs on your computer (single-quoted, tested), metric command safety,
-  support log redaction (addresses, user names and host names are masked as they are
-  written), and Delete all data (erases every store the app uses, then checks that
-  nothing is left).
-- `Packages/swift-nio-ssh`: Apple's swift-nio-ssh 0.15.0 (Apache 2.0) with one patch for
-  keyboard-interactive sign-in. Every change is listed in `VSHELL-PATCHES.md`. Its own dependencies
-  (swift-nio, swift-atomics, swift-crypto) are pinned to exact versions.
-- `server/setup.sh`: the optional setup script on v-shell.cerebro.host. Its SHA256 is in
-  `server/setup.sh.sha256`; it must match the one on the website.
-- Tests, including live tests against a real OpenSSH server in Docker.
+- `Packages/VShellCore/Sources/VShellSSH`: the SSH client.
+- `Packages/VShellCore/Sources/VShellCore`: keys, key import, link, QR and `~/.ssh/config` parsing, pairing, the session check, iCloud sync sanitising, remote commands, metric command safety, support log redaction and Delete all data.
+- `Packages/swift-nio-ssh`: Apple's swift-nio-ssh 0.15.0 (Apache 2.0) with one patch for keyboard-interactive sign-in, listed in `VSHELL-PATCHES.md`. Its dependencies are pinned to exact versions.
+- `server/setup.sh`: the optional setup script from the website, with its SHA256.
+- Tests, including live tests against OpenSSH in Docker.
 
 ## What is not here
-The app's screens (SwiftUI) are not published. Some protections live there and are
-described on [v-shell.cerebro.host/security](https://v-shell.cerebro.host/security): the
-"Is this your computer?" prompt, the Face ID lock, secure typing at password prompts, and
-how links, QR codes and the clipboard are shown before anything connects.
+The app's screens (SwiftUI) are not published. These protections live there and are described on the [security page](https://v-shell.cerebro.host/security):
+- The "Is this your computer?" prompt. When a pairing link with this attempt's code arrives and the fingerprint the computer shows matches the one in the link, the app trusts it without the prompt. A fingerprint from any other link or QR code can stop a connection and cannot approve one.
+- The Face ID lock.
+- Secure typing at password prompts.
+- How links, QR codes and the clipboard are shown before anything connects.
 
-## Run the tests (Mac with Xcode, Docker for the live tests)
+## Run the tests
+Needs a Mac with Xcode. The live tests need Docker.
 ```
 scripts/test-sshd.sh
 VSHELL_SSHD=1 swift test --package-path Packages/VShellCore
 ```
-Without Docker, `swift test --package-path Packages/VShellCore` runs everything except the
-live SSH tests.
+Without Docker, `swift test --package-path Packages/VShellCore` runs everything except the live SSH tests.
 
 ## Limits
-- Nobody can prove that the App Store app was built from this code: iOS builds are not
-  reproducible. Each release here is tagged with the App Store build number it matches.
-- This code has had AI-assisted security reviews and automated tests. It has not had a
-  paid third-party penetration test yet.
-
-## Privacy and your data
-- v-Shell has no account and collects no data. Privacy policy: https://v-shell.cerebro.host/privacy
-- To delete everything the app stores, open Settings in v-Shell and tap Delete all data. It
-  erases your computers, saved commands, history, settings, the keys v-Shell holds and the copy
-  in your iCloud.
-- To have email you sent us deleted, write to support@cerebro.host with the subject
-  "Delete my data". We answer within 30 days. We do not ask for keys or passwords.
-- Details, including what stays after you delete the app:
-  https://v-shell.cerebro.host/privacy#delete
+- Nobody can prove the App Store app was built from this code. iOS builds are not reproducible. Each release here carries the App Store build number it matches.
+- This code has had AI-assisted security reviews and automated tests. It has not had a paid third-party penetration test.
+- Some trust decisions are in the app screens and are not published (see above).
 
 ## Report a problem
-See [SECURITY.md](SECURITY.md).
+Email **support@cerebro.host** with "Security" in the subject, or use Report a vulnerability on this repository's Security tab. We reply within 2 business days. Safe harbor and the research permission are in [SECURITY.md](SECURITY.md). There is no paid bug bounty. We credit reporters who want credit.
+
+## Your data
+- v-Shell has no account and collects no data. [Privacy policy](https://v-shell.cerebro.host/privacy)
+- Settings > Delete all data erases your computers, commands, history, settings, keys and the iCloud copy.
+- To have email you sent us deleted, write to support@cerebro.host with the subject "Delete my data". [What stays after you delete the app](https://v-shell.cerebro.host/privacy#delete)
 
 ## License
-- Our code: [PolyForm Strict 1.0.0](LICENSE.md), plus the extra permission for security
-  research in [SECURITY.md](SECURITY.md). You may read, run and test it. You may not
-  redistribute it or ship it in another product.
+- Our code: [PolyForm Strict 1.0.0](LICENSE.md), plus the security research permission in [SECURITY.md](SECURITY.md).
 - `Packages/swift-nio-ssh`: Apache 2.0 (its own `LICENSE.txt`), including our patch.
 - Required Notice: Copyright 2026 Cerebro AI (https://v-shell.cerebro.host). v-Shell is a trademark of Cerebro AI.

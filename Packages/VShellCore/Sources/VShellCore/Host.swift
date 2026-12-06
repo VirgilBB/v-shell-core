@@ -83,7 +83,12 @@ public struct Host: Codable, Identifiable, Hashable, Sendable {
 
     /// tmux session for the n-th tab (0-based) on this host: vshell, vshell-2, vshell-3...
     /// Separate tabs must not mirror one shared session.
-    public func tmuxSessionName(tab n: Int) -> String { n == 0 ? tmuxSession : "\(tmuxSession)-\(n + 1)" }
+    /// Sanitised here, so the duplicate check sees the name tmux will get (a long or dotted name
+    /// made two tabs share one session, audit 2026-12-03).
+    public func tmuxSessionName(tab n: Int) -> String {
+        let base = RemoteCommands.sanitizeSessionName(tmuxSession)
+        return n == 0 ? base : "\(base.prefix(28))-\(n + 1)"
+    }
 
     public var displayAddress: String { port == 22 ? "\(user)@\(hostname)" : "\(user)@\(hostname):\(port)" }
     public var sshURL: String { "ssh://\(user)@\(hostname)\(port == 22 ? "" : ":\(port)")" }

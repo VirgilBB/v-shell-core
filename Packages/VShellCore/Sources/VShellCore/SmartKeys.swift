@@ -15,12 +15,17 @@ public enum SmartKey: String, Codable, CaseIterable, Identifiable, Sendable {
     case clear
     /// Text size control (A− / A+), not a byte.
     case textSize
+    /// Agent keys (F100 2026-12-06): Shift-Tab (ESC [ Z) switches Claude Code's mode; 1 2 3 answer
+    /// numbered prompts; Ctrl-R / Ctrl-O / Ctrl-T are agent and shell shortcuts; @ names a file.
+    case shiftTab, one, two, three, ctrlR, ctrlO, ctrlT, at
 
     public var id: String { rawValue }
     /// "All keys" set (user can reorder).
-    public static let defaultOrder: [SmartKey] = [.stop, .esc, .tab, .ctrl, .up, .down, .left, .right, .newline, .paste, .tilde, .slash, .pipe, .dash, .alt, .clear, .textSize, .commands]
-    /// "Basic" set: fixed, the keys most people need (F100 consult 2026-11-15).
-    public static let basicOrder: [SmartKey] = [.stop, .esc, .up, .down, .newline, .tab, .paste, .textSize, .commands]
+    public static let defaultOrder: [SmartKey] = [.stop, .esc, .tab, .shiftTab, .ctrl, .up, .down, .left, .right, .newline, .paste, .slash, .one, .two, .three, .at, .ctrlR, .ctrlO, .ctrlT, .tilde, .pipe, .dash, .alt, .clear, .textSize, .commands]
+    /// "Basic" set: fixed, the keys most people need (F100 2026-11-15; agent keys 2026-12-06:
+    /// arrows for editing a prompt, Shift-Tab and / for Claude Code and Codex; text size is pinch,
+    /// Cmd +/-, or Commands > Text size).
+    public static let basicOrder: [SmartKey] = [.stop, .esc, .up, .down, .left, .right, .newline, .shiftTab, .tab, .slash, .paste, .commands]
 
     public var label: String {
         switch self {
@@ -30,6 +35,8 @@ public enum SmartKey: String, Codable, CaseIterable, Identifiable, Sendable {
         case .paste: return "Paste"; case .snippets: return "⚡︎"
         case .commands: return "Commands"; case .stop: return "Stop"
         case .newline: return "New line"; case .clear: return "Clear"; case .textSize: return "Aa"
+        case .shiftTab: return "shift-tab"; case .one: return "1"; case .two: return "2"; case .three: return "3"
+        case .ctrlR: return "ctrl-R"; case .ctrlO: return "ctrl-O"; case .ctrlT: return "ctrl-T"; case .at: return "@"
         }
     }
     /// Keys whose label is a word (SF semibold), not a symbol (mono).
@@ -44,6 +51,8 @@ public enum SmartKey: String, Codable, CaseIterable, Identifiable, Sendable {
         case .paste: return "Paste"; case .snippets, .commands: return "Commands"
         case .newline: return "New line without sending"; case .clear: return "Clear screen, Control L"
         case .textSize: return "Text size"
+        case .shiftTab: return "Shift Tab"; case .one: return "1"; case .two: return "2"; case .three: return "3"
+        case .ctrlR: return "Control R"; case .ctrlO: return "Control O"; case .ctrlT: return "Control T"; case .at: return "At sign"
         }
     }
 
@@ -60,7 +69,13 @@ public enum SmartKey: String, Codable, CaseIterable, Identifiable, Sendable {
         case .ctrl: return ("Control is on", "The next letter becomes Ctrl-letter. ctrl then c = Stop.")
         case .alt: return ("Alt is on", "The next key is sent with Alt (Option).")
         case .tilde: return ("~ Home folder", "Short for your home folder, like ~/Documents.")
-        case .slash: return ("/ Folder separator", "Separates folders in a path.")
+        case .slash: return ("/ Slash", "Opens your agent's commands, like /resume. Also separates folders.")
+        case .shiftTab: return ("Shift-Tab", "Switches mode in Claude Code (plan, auto-accept).")
+        case .one, .two, .three: return ("Answer", "Picks that numbered choice when your agent asks.")
+        case .ctrlR: return ("Ctrl-R", "Searches earlier commands. In Claude Code, shows the full transcript.")
+        case .ctrlO: return ("Ctrl-O", "Shows more detail in Claude Code and Codex.")
+        case .ctrlT: return ("Ctrl-T", "Shows the to-do list in Claude Code, or the transcript in Codex.")
+        case .at: return ("@ File", "Names a file for your agent to read, like @README.md.")
         case .pipe: return ("| Pipe", "Sends one command's output to another.")
         case .dash: return ("- Dash", "Starts options, like ls -l.")
         case .textSize: return ("Text size", "Make the text bigger or smaller. You can also pinch.")
@@ -86,6 +101,10 @@ public enum SmartKey: String, Codable, CaseIterable, Identifiable, Sendable {
         case .stop: return [0x03]
         case .newline: return [0x1B, 0x0D]
         case .clear: return [0x0C]
+        case .shiftTab: return [0x1B, 0x5B, 0x5A]
+        case .one: return Array("1".utf8); case .two: return Array("2".utf8); case .three: return Array("3".utf8)
+        case .ctrlR: return [0x12]; case .ctrlO: return [0x0F]; case .ctrlT: return [0x14]
+        case .at: return Array("@".utf8)
         case .ctrl, .alt, .paste, .snippets, .commands, .textSize: return nil
         }
     }
