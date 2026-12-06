@@ -20,21 +20,21 @@ Each claim points to the file that makes it true and the tests that check it. "N
 
 | Claim | Code | Tests |
 |---|---|---|
-| Nothing is sent before the computer's identity is checked. First use always asks. | [SSHConnection.swift](Packages/VShellCore/Sources/VShellSSH/SSHConnection.swift), [Policies.swift](Packages/VShellCore/Sources/VShellCore/Policies.swift) | `testFirstUseIsNeverSilent` (live), `testHostKeyTrust` |
+| Nothing is sent before the computer's identity is checked. First use asks, except a pairing link with this attempt's code whose fingerprint matches (see below). | [SSHConnection.swift](Packages/VShellCore/Sources/VShellSSH/SSHConnection.swift), [Policies.swift](Packages/VShellCore/Sources/VShellCore/Policies.swift) | `testFirstUseIsNeverSilent` (live), `testHostKeyTrust` |
 | A changed host key stops the connection. It is never learned. | same | `testHostKeyTrust`, `testKeySetupThenShellAndTOFU` (live) |
 | A second address (for example Tailscale) accepts the key already known for that computer and no other. | [SSHConnection.swift](Packages/VShellCore/Sources/VShellSSH/SSHConnection.swift) | No test yet |
 | Channels the server opens (forwarding, X11, agent) are refused. | [SSHConnection.swift](Packages/VShellCore/Sources/VShellSSH/SSHConnection.swift) | No test yet |
 | Command output is capped at 256 KB. Commands have a time limit. | [SSHConnection.swift](Packages/VShellCore/Sources/VShellSSH/SSHConnection.swift) | No test yet |
 | Keys are Ed25519, made on the device and kept in the Keychain for this device after first unlock. | [KeyManager.swift](Packages/VShellCore/Sources/VShellCore/KeyManager.swift) | `testKeyGenerationIsStableAndFormatted`, `testKnownVectorFingerprint` |
 | Key import takes Ed25519 and ECDSA. Everything else is refused. | [KeyImport.swift](Packages/VShellCore/Sources/VShellCore/KeyImport.swift) | `testKeyImportECDSAAndRejections`, `testImportedECDSAKeyLogsIn` (live) |
-| Commands v-Shell runs on your computer are single-quoted. | [ShellQuote.swift](Packages/VShellCore/Sources/VShellCore/ShellQuote.swift) | `testQuote`, `testInstallCommandRunsInRealShellAndIsIdempotent`, `testTmuxSanitize` |
+| Values v-Shell puts into commands on your computer are single-quoted or limited to letters, digits, `-` and `_`. | [ShellQuote.swift](Packages/VShellCore/Sources/VShellCore/ShellQuote.swift) | `testQuote`, `testInstallCommandRunsInRealShellAndIsIdempotent`, `testTmuxSanitize` |
 | Metric commands must be read-only. | [Metrics.swift](Packages/VShellCore/Sources/VShellCore/Metrics.swift) | `testSafety`, `testDangerousRejected` |
 | Links, QR codes and `~/.ssh/config` are parsed into a computer and nothing runs. | [Importers.swift](Packages/VShellCore/Sources/VShellCore/Importers.swift) | `testLinks`, `testSSHConfig`, `testFingerprintInSetupLink` |
 | iCloud sync drops startup commands and hidden keypresses. | [Storage.swift](Packages/VShellCore/Sources/VShellCore/Storage.swift) | `testMergeStripsRunnableContent`, `testMergeStripsHiddenKeypresses` |
 | The support log masks addresses, user names and host names as it is written. | [Support.swift](Packages/VShellCore/Sources/VShellCore/Support.swift) | `testRedactMasksHostNamesIPv6UsersAndPaths`, `testReportHasNoAddresses` |
 | Delete all data erases keys first, then every store, and finishes after a crash. | [DataWipe.swift](Packages/VShellCore/Sources/VShellCore/DataWipe.swift) | `testKeysAreErasedBeforeAnythingElse`, `testCrashAfterAnyStepIsFinishedAtNextLaunch` |
 | The pairing line accepts a v-Shell public key and nothing else. | [PairingLine.swift](Packages/VShellCore/Sources/VShellCore/PairingLine.swift) | `testRefusesAnythingButAKey`, `testOneLineQuotedOnce`, `testRunsInAShell` |
-| A pairing link needs this attempt's one-time code and expires after 10 minutes. | [PairingLine.swift](Packages/VShellCore/Sources/VShellCore/PairingLine.swift) | `testLinkNeedsThisTrysCode` |
+| A pairing link needs the one-time code this phone put in the line. The code is good for 10 minutes after Copy line. | [PairingLine.swift](Packages/VShellCore/Sources/VShellCore/PairingLine.swift) | `testLinkNeedsThisTrysCode` |
 | The session check before re-attaching a tab changes nothing on the computer. | [SessionProbe.swift](Packages/VShellCore/Sources/VShellCore/SessionProbe.swift) | `testCommandIsSafeAndExact`, `testParseMacAndLinux` |
 | Dictation sends the changed text. Typing, control keys and escape sequences pass through unchanged. | [TypingDiff.swift](Packages/VShellCore/Sources/VShellCore/TypingDiff.swift) | `testTypingUnchanged`, `testDictationSendsOnlyTheChange`, `testControlKeysEndTheRun` |
 | `server/setup.sh` is the script on the website. | [setup.sh.sha256](server/setup.sh.sha256) | Compare with the hash on the security page |
@@ -48,7 +48,7 @@ v-Shell builds one line on the phone. You paste it into Terminal on your Mac. Th
 4. Notes whether `claude`, `codex` and `tmux` are installed.
 5. Puts a `vshell://add` link on the clipboard, or prints it on a computer without `pbcopy`. The link holds the address, user name, computer name, fingerprint, that tool list and an 8-character one-time code.
 
-v-Shell accepts the link if it carries the code this phone put in the line and is less than 10 minutes old. A web page that writes to your clipboard cannot know the code, so it cannot plant a fake computer.
+v-Shell accepts the link if it carries the code this phone put in the line, within 10 minutes of the last Copy line. When the fingerprint the computer shows matches the one in that link, v-Shell trusts it without asking "Is this your computer?" A web page that writes to your clipboard cannot know the code, so it cannot plant a fake computer.
 
 The line uses no sudo and downloads nothing. The one connection it opens is a check of port 22 on the Mac itself (127.0.0.1). Your computer's password never reaches the phone.
 
