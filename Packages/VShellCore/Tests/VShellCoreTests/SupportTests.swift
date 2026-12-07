@@ -499,4 +499,27 @@ final class PairingLineTests: XCTestCase {
         p.arguments = ["-n", "-c", c]; try p.run(); p.waitUntilExit()
         XCTAssertEqual(p.terminationStatus, 0)
     }
+    /// Audit 2026-12-06 L-3: when the key can't be written, the line stops with an error and never
+    /// says Done. authorized_keys is made a directory in a throwaway HOME so every write fails.
+    func testStopsWhenTheKeyCantBeWritten() throws {
+        let c = try XCTUnwrap(PairingLine.command(publicKey: key, code: "ABCD2345"))
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("vshell-pair-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".ssh/authorized_keys"), withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: home.appendingPathComponent(".ssh/authorized_keys").path)
+            try? FileManager.default.removeItem(at: home)
+        }
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.environment = ["HOME": home.path, "PATH": "/usr/bin:/bin"]
+        // Rebuild argv the way a shell would: sh -c '<script>' v-shell '<key>'.
+        let parts = c.components(separatedBy: "'")
+        p.arguments = ["-c", parts[1], "v-shell", parts[3]]
+        let out = Pipe(); p.standardOutput = out; p.standardError = Pipe()
+        try p.run(); p.waitUntilExit()
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        XCTAssertEqual(p.terminationStatus, 1, text)
+        XCTAssertTrue(text.contains(PairingLine.Says.cantWrite), text)
+        XCTAssertFalse(text.contains("Done"), text)
+        XCTAssertFalse(text.contains(PairingLine.Says.keyAdded), text)
+    }
 }

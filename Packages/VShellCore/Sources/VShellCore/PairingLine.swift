@@ -26,7 +26,7 @@ public enum PairingLine {
         public static let userName = "Your user name:"
         public static let done = "Done. Go back to v-Shell and tap Paste."
         public static let linkBelow = "Done. Open this link on your iPhone, or paste it in v-Shell:"
-        public static let cantWrite = "!!  v-Shell could not add its key. Nothing was changed."
+        public static let cantWrite = "!!  v-Shell could not add its key to ~/.ssh/authorized_keys."
     }
 
     /// nil when the key or code isn't one v-Shell made.
@@ -46,7 +46,9 @@ public enum PairingLine {
             #"mkdir -p "$d" && chmod 700 "$d" && touch "$a" && chmod 600 "$a" || { "# + say(Says.cantWrite) + "; exit 1; }",
             // A file without a final newline would glue our key onto the last one (audit L-2).
             #"[ -s "$a" ] && [ -n "$(tail -c1 "$a")" ] && echo >> "$a""#,
-            #"if grep -qxF "$k" "$a"; then "# + say(Says.keyThere) + #"; else printf "%s\n" "$k" >> "$a" && "# + say(Says.keyAdded) + "; fi",
+            // A failed append stops here: never say Done when the key isn't there (audit 2026-12-06 L-3).
+            #"if grep -qxF "$k" "$a"; then "# + say(Says.keyThere) + #"; elif printf "%s\n" "$k" >> "$a"; then "# + say(Says.keyAdded)
+                + "; else " + say(Says.cantWrite) + "; exit 1; fi",
             #"if [ "$(uname)" = Darwin ]; then { nc -z -G 2 127.0.0.1 22 >/dev/null 2>&1 || { open "x-apple.systempreferences:com.apple.Sharing-Settings.extension"; "#
                 + say(Says.remoteLoginOff) + #"; exit 1; }; }; "# + say(Says.remoteLoginOn)
                 + #"; h="$(scutil --get LocalHostName).local"; n="$(scutil --get ComputerName)"; else h="$(hostname -s)"; n="$h"; fi"#,

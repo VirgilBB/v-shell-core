@@ -8,7 +8,7 @@
 
 # v-Shell security core
 
-The code in [v-Shell](https://v-shell.cerebro.host) that decides whom to trust: the SSH client, host-key checks, keys, pairing, sync sanitising and data deletion. v-Shell is an SSH terminal for iPhone and iPad. This copy matches App Store build **202612061831** (tag `build-202612061831`).
+The code in [v-Shell](https://v-shell.cerebro.host) that decides whom to trust: the SSH client, host-key checks, keys, pairing, sync sanitising and data deletion. v-Shell is an SSH terminal for iPhone and iPad. This copy matches App Store build **202612070135** (tag `build-202612070135`).
 
 [Website](https://v-shell.cerebro.host) | [Security page](https://v-shell.cerebro.host/security) | [Report a problem](SECURITY.md) | [Privacy](https://v-shell.cerebro.host/privacy)
 
@@ -34,7 +34,7 @@ Each claim points to the file that makes it true and the tests that check it. "N
 | The support log masks addresses, user names and host names as it is written. | [Support.swift](Packages/VShellCore/Sources/VShellCore/Support.swift) | `testRedactMasksHostNamesIPv6UsersAndPaths`, `testReportHasNoAddresses` |
 | Delete all data erases keys first, then every store, and finishes after a crash. | [DataWipe.swift](Packages/VShellCore/Sources/VShellCore/DataWipe.swift) | `testKeysAreErasedBeforeAnythingElse`, `testCrashAfterAnyStepIsFinishedAtNextLaunch` |
 | The pairing line accepts a v-Shell public key and nothing else. | [PairingLine.swift](Packages/VShellCore/Sources/VShellCore/PairingLine.swift) | `testRefusesAnythingButAKey`, `testOneLineQuotedOnce`, `testRunsInAShell` |
-| A pairing link needs the one-time code this phone put in the line. The code is good for 10 minutes after Copy line. | [PairingLine.swift](Packages/VShellCore/Sources/VShellCore/PairingLine.swift) | `testLinkNeedsThisTrysCode` |
+| A pairing link needs the one-time code this phone put in the line. Each Copy line makes a new code. It works once, for 10 minutes. | [PairingLine.swift](Packages/VShellCore/Sources/VShellCore/PairingLine.swift) | `testLinkNeedsThisTrysCode` |
 | The session check before re-attaching a tab changes nothing on the computer. | [SessionProbe.swift](Packages/VShellCore/Sources/VShellCore/SessionProbe.swift) | `testCommandIsSafeAndExact`, `testParseMacAndLinux` |
 | Dictation sends the changed text. Typing, control keys and escape sequences pass through unchanged. | [TypingDiff.swift](Packages/VShellCore/Sources/VShellCore/TypingDiff.swift) | `testTypingUnchanged`, `testDictationSendsOnlyTheChange`, `testControlKeysEndTheRun` |
 | `server/setup.sh` is the script on the website. | [setup.sh.sha256](server/setup.sh.sha256) | Compare with the hash on the security page |
@@ -48,7 +48,7 @@ v-Shell builds one line on the phone. You paste it into Terminal on your Mac. Th
 4. Notes whether `claude`, `codex` and `tmux` are installed.
 5. Puts a `vshell://add` link on the clipboard, or prints it on a computer without `pbcopy`. The link holds the address, user name, computer name, fingerprint, that tool list and an 8-character one-time code.
 
-v-Shell accepts the link if it carries the code this phone put in the line, within 10 minutes of the last Copy line. When the fingerprint the computer shows matches the one in that link, v-Shell trusts it without asking "Is this your computer?" A web page that writes to your clipboard cannot know the code, so it cannot plant a fake computer.
+v-Shell accepts the link if it carries the code this phone put in the line, within 10 minutes of the last Copy line or Send to my Mac. Each Copy line makes a new code, and a code works once. When the fingerprint the computer shows matches the one in that link, v-Shell trusts it without asking "Is this your computer?" A web page that writes to your clipboard cannot know the code, so it cannot plant a fake computer.
 
 The line uses no sudo and downloads nothing. The one connection it opens is a check of port 22 on the Mac itself (127.0.0.1). Your computer's password never reaches the phone.
 
