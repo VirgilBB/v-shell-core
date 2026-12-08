@@ -125,10 +125,12 @@ final class TmuxOptionTests: XCTestCase {
     }
     func testAttachCommand() {
         let plain = RemoteCommands.tmuxAttach(session: "vshell-2")
-        XCTAssertTrue(plain.contains("new-session -A -s vshell-2 \\; set-option destroy-unattached off \\; set-option status off \\; set-option -q copy-mode-position-format '' \\; set-option mouse on"), plain)
+        XCTAssertTrue(plain.contains("new-session -A -s vshell-2 \\; set-option destroy-unattached off \\; set-option status off \\; set-option -q copy-mode-position-format '' \"$@\" \\; set-option mouse on"), plain)
+        // G0 row 26: older tmux gets the box in plain colours instead.
+        XCTAssertTrue(plain.contains("'tmux 3.'[0-5]*) set -- \\; set-option mode-style bg=default,fg=default;;"), plain)
         XCTAssertTrue(plain.contains("~/.tmux.conf"))
         // Own tmux config: status line still hidden, mouse left to the user.
-        XCTAssertTrue(plain.contains("then exec tmux new-session -A -s vshell-2 \\; set-option destroy-unattached off \\; set-option status off \\; set-option -q copy-mode-position-format ''; else"), plain)
+        XCTAssertTrue(plain.contains("then exec tmux new-session -A -s vshell-2 \\; set-option destroy-unattached off \\; set-option status off \\; set-option -q copy-mode-position-format '' \"$@\"; else"), plain)
         let shown = RemoteCommands.tmuxAttach(session: "vshell", plain: false)
         XCTAssertTrue(shown.contains("exec tmux new-session -A -s vshell \\; set-option destroy-unattached off \\; set-option -u status \\; set-option -qu copy-mode-position-format"), shown)
         XCTAssertFalse(shown.contains("status off"))
@@ -304,6 +306,44 @@ final class SyncSafetyTests: XCTestCase {
         XCTAssertEqual(ShellQuote.typeOnly("ls -la ~/code"), "ls -la ~/code")
     }
 
+    /// QA-12: a computer deleted on one device never comes back from another device's copy,
+    /// and a delete made elsewhere removes it here. Survives a relaunch.
+    func testDeletedComputersStayDeleted() throws {
+        let backingA = MemoryBacking()
+        let a = HostStore(backing: backingA), b = HostStore(backing: MemoryBacking())
+        let mac = Host(name: "Mac", hostname: "mini.local", user: "ann")
+        try a.add(mac, entitlements: .pro)
+        b.merge(remoteHosts: a.hosts, remoteSnippets: [])
+        XCTAssertEqual(b.hosts.count, 1)
+        a.delete(id: mac.id)
+        a.merge(remoteHosts: b.hosts, remoteSnippets: [])           // B still has it
+        XCTAssertTrue(a.hosts.isEmpty, "deleted computer came back")
+        XCTAssertTrue(HostStore(backing: backingA).hosts.isEmpty)
+        XCTAssertNotNil(HostStore(backing: backingA).deleted[mac.id])
+        b.merge(remoteHosts: [], remoteSnippets: [], remoteDeleted: a.deleted)
+        XCTAssertTrue(b.hosts.isEmpty, "delete did not reach the other device")
+        let sn = Snippet(title: "ls", command: "ls")
+        a.upsertSnippet(sn); a.deleteSnippet(id: sn.id)
+        a.merge(remoteHosts: [], remoteSnippets: [sn])
+        XCTAssertTrue(a.snippets.isEmpty)
+    }
+
+    /// Audit 2026-12-07 L-1..L-3: bogus delete markers from iCloud are bounded.
+    func testDeleteMarkersFromICloudAreBounded() throws {
+        let s = HostStore(backing: MemoryBacking())
+        let mac = Host(name: "Mac", hostname: "mini.local", user: "ann")
+        try s.add(mac, entitlements: .pro)
+        s.merge(remoteHosts: [], remoteSnippets: [], remoteDeleted: [mac.id: Date(timeIntervalSince1970: 0)])
+        XCTAssertEqual(s.hosts.count, 1, "a 1970 marker must not delete")
+        var flood: [UUID: Date] = [:]
+        for _ in 0..<15_000 { flood[UUID()] = Date(timeIntervalSinceNow: 1e9) }   // year ~2058
+        s.merge(remoteHosts: [], remoteSnippets: [], remoteDeleted: flood)
+        XCTAssertLessThanOrEqual(s.deleted.count, HostStore.markersPerPull)
+        XCTAssertTrue(s.deleted.values.allSatisfy { $0 <= Date() }, "future dates are clamped")
+        s.delete(id: mac.id)
+        XCTAssertNotNil(s.deleted[mac.id], "own delete kept")
+    }
+
     func testMergeDuplicateIgnoresCase() {
         let store = HostStore(backing: MemoryBacking())
         store.merge(remoteHosts: [Host(name: "Mac", hostname: "mini.local", user: "ann")], remoteSnippets: [])
@@ -416,7 +456,7 @@ final class SessionProbeTests: XCTestCase {
         XCTAssertEqual(r.title, "Mac mini restarted 12 min ago")
         // Seen alive after the last boot: it ended some other way, never "restarted".
         let e = SessionProbe.endedText(name: "Mac mini", bootedAt: boot, lastSeen: boot.addingTimeInterval(60), now: now)
-        XCTAssertEqual(e.title, "Mac mini's session ended")
+        XCTAssertEqual(e.title, "New session on Mac mini")
     }
 
     func testResumeVariantsAndOffers() {
@@ -521,5 +561,24 @@ final class PairingLineTests: XCTestCase {
         XCTAssertTrue(text.contains(PairingLine.Says.cantWrite), text)
         XCTAssertFalse(text.contains("Done"), text)
         XCTAssertFalse(text.contains(PairingLine.Says.keyAdded), text)
+    }
+}
+
+final class TerminalRepliesTests: XCTestCase {
+    private func b(_ s: String) -> [UInt8] { Array(s.utf8) }
+    func testQuestionsFromTheServer() {
+        XCTAssertTrue(TerminalReplies.asks(b("x\u{1b}[c")))
+        XCTAssertTrue(TerminalReplies.asks(b("\u{1b}[>0c\u{1b}[>q")))
+        XCTAssertTrue(TerminalReplies.asks(b("\u{1b}]11;?\u{07}")))
+        XCTAssertFalse(TerminalReplies.asks(b("\u{1b}[2J\u{1b}[1;1Hhello")))
+    }
+    func testOnlyAnswersAreHeldBack() {
+        XCTAssertTrue(TerminalReplies.isAnswer(b("\u{1b}[?65;4;1;2;6;21;22;17;28c\u{1b}[>65;20;1c")))
+        XCTAssertTrue(TerminalReplies.isAnswer(b("\u{1b}P>|SwiftTerm 1.99.1\u{1b}\\")))
+        XCTAssertTrue(TerminalReplies.isAnswer(b("\u{1b}]11;rgb:0000/0000/0000\u{07}")))
+        // Keys and text pass.
+        for k in ["\u{1b}[A", "\u{1b}[1;5C", "\u{1b}[Z", "ls\r", "c", "\u{1b}[200~paste\u{1b}[201~"] {
+            XCTAssertFalse(TerminalReplies.isAnswer(b(k)), k)
+        }
     }
 }

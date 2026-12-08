@@ -8,7 +8,7 @@
 
 # v-Shell security core
 
-The code in [v-Shell](https://v-shell.cerebro.host) that decides whom to trust: the SSH client, host-key checks, keys, pairing, sync sanitising and data deletion. v-Shell is an SSH terminal for iPhone and iPad. This copy matches App Store build **202612070135** (tag `build-202612070135`).
+The code in [v-Shell](https://v-shell.cerebro.host) that decides whom to trust: the SSH client, host-key checks, keys, pairing, sync sanitising and data deletion. v-Shell is an SSH terminal for iPhone and iPad. This copy matches App Store build **202612080800** (tag `build-202612080800`).
 
 [Website](https://v-shell.cerebro.host) | [Security page](https://v-shell.cerebro.host/security) | [Report a problem](SECURITY.md) | [Privacy](https://v-shell.cerebro.host/privacy)
 

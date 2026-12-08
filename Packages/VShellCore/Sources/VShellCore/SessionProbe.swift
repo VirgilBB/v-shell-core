@@ -40,14 +40,14 @@ public enum SessionProbe {
     /// The tab expected its old session and got a new one. "restarted" only when the computer's
     /// start time is after we last saw the session; otherwise the session ended some other way.
     public static func endedText(name: String, bootedAt: Date?, lastSeen: Date?, now: Date = Date()) -> (title: String, body: String) {
-        let body = "Its sessions closed, so this is a new one. Your files on \(name) are safe."
+        let body = "Its sessions closed. Your files are safe."
         if let b = bootedAt, b > (lastSeen ?? .distantPast), b <= now {
             let mins = Int(now.timeIntervalSince(b) / 60)
             let ago = mins < 1 ? "just now" : mins < 60 ? "\(mins) min ago"
                 : mins < 48 * 60 ? "\(mins / 60) h ago" : "\(mins / 1440) days ago"
             return ("\(name) restarted \(ago)", body)
         }
-        return ("\(name)'s session ended", "The earlier session closed, so this is a new one. Your files on \(name) are safe.")
+        return ("New session on \(name)", "The earlier session closed. Your files are safe.")
     }
 
     public enum Agent: String, CaseIterable, Sendable {

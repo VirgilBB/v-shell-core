@@ -52,9 +52,13 @@ public enum RemoteCommands {
         let keep = " \\; set-option destroy-unattached off"
         // The yellow [12/345] box tmux shows top-right while scrolling back (owner 2026-12-04: "I don't
         // think we need that"). -q: tmux before 3.4 has no such option and must not abort the chain.
-        let hidePos = " \\; set-option -q copy-mode-position-format ''"
+        // tmux 3.5a and older (Ubuntu 24.04 ships 3.4) have no such option: there the box takes the
+        // terminal's own colours instead of yellow (G0 row 26). versionCheck puts that extra tmux
+        // command in "$@" (not ${x:+...}) so it splits the same in sh, bash and zsh.
+        let hidePos = " \\; set-option -q copy-mode-position-format '' \"$@\""
+        let versionCheck = "set --; case \"$(tmux -V 2>/dev/null)\" in 'tmux 1.'*|'tmux 2.'*|'tmux 3.'[0-5]*) set -- \\; set-option mode-style bg=default,fg=default;; esac; "
         let start = plain
-            ? "if [ -f ~/.tmux.conf ] || [ -f \"${XDG_CONFIG_HOME:-$HOME/.config}/tmux/tmux.conf\" ]; then exec \(attach)\(keep) \\; set-option status off\(hidePos); "
+            ? versionCheck + "if [ -f ~/.tmux.conf ] || [ -f \"${XDG_CONFIG_HOME:-$HOME/.config}/tmux/tmux.conf\" ]; then exec \(attach)\(keep) \\; set-option status off\(hidePos); "
               + "else exec \(attach)\(keep) \\; set-option status off\(hidePos) \\; set-option mouse on; fi"
             : "exec \(attach)\(keep) \\; set-option -u status \\; set-option -qu copy-mode-position-format"   // undo our hides; their config takes over
         return "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"; "

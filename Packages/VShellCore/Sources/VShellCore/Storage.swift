@@ -61,6 +61,9 @@ public final class HostStore {
     public private(set) var hosts: [Host]
     public private(set) var snippets: [Snippet]
     public private(set) var metrics: [Metric]
+    /// Ids of computers and saved commands deleted here or on another device, with when (QA-12):
+    /// iCloud merge never brings them back. Kept 180 days, at most 1,000.
+    public private(set) var deleted: [UUID: Date]
     private let backing: KeyValueBacking
     public var onChange: (() -> Void)?
 
@@ -69,6 +72,25 @@ public final class HostStore {
         hosts = backing.data(forKey: "hosts").flatMap { try? JSONDecoder.vshell.decode([Host].self, from: $0) } ?? []
         snippets = backing.data(forKey: "snippets").flatMap { try? JSONDecoder.vshell.decode([Snippet].self, from: $0) } ?? []
         metrics = backing.data(forKey: "metrics").flatMap { try? JSONDecoder.vshell.decode([Metric].self, from: $0) } ?? []
+        deleted = backing.data(forKey: "deleted").flatMap { try? JSONDecoder.vshell.decode([UUID: Date].self, from: $0) } ?? [:]
+    }
+
+    /// Delete markers before this date can't be real (the feature shipped 2026-12-07).
+    static let markersSince = Date(timeIntervalSince1970: 1_796_083_200)   // 2026-12-01 UTC
+    /// At most this many markers from one pull are applied (audit 2026-12-07 L-1).
+    static let markersPerPull = 200
+
+    private func forget(_ id: UUID, now: Date = Date()) {
+        deleted[id] = now
+        prune(now: now)
+    }
+
+    private func prune(now: Date = Date()) {
+        let cutoff = now.addingTimeInterval(-180 * 86_400)
+        deleted = deleted.filter { $0.value > cutoff }
+        if deleted.count > 1_000 {
+            deleted = Dictionary(uniqueKeysWithValues: deleted.sorted { $0.value > $1.value }.prefix(1_000).map { ($0.key, $0.value) })
+        }
     }
 
     public func addMetric(_ m: Metric, entitlements: Entitlements) throws {
@@ -97,7 +119,7 @@ public final class HostStore {
         hosts[i] = host; save()
     }
 
-    public func delete(id: UUID) { hosts.removeAll { $0.id == id }; metrics.removeAll { $0.hostID == id }; save() }
+    public func delete(id: UUID) { hosts.removeAll { $0.id == id }; metrics.removeAll { $0.hostID == id }; forget(id); save() }
     public func move(from: IndexSet, to: Int) {
         let moving = from.sorted().map { hosts[$0] }
         var rest = hosts.enumerated().filter { !from.contains($0.offset) }.map(\.element)
@@ -110,21 +132,34 @@ public final class HostStore {
         if let i = snippets.firstIndex(where: { $0.id == s.id }) { snippets[i] = s } else { snippets.append(s) }
         save()
     }
-    public func deleteSnippet(id: UUID) { snippets.removeAll { $0.id == id }; save() }
+    public func deleteSnippet(id: UUID) { snippets.removeAll { $0.id == id }; forget(id); save() }
 
     /// Merge hosts from another device (iCloud). Newer-by-id wins; nothing local is deleted.
     /// iCloud merge. Anything arriving from the cloud is treated as untrusted input: a synced entry
     /// can never carry something that runs by itself on a server (startup command), never points at
     /// another device's key, and synced snippets need a tap plus Return.
-    public func merge(remoteHosts: [Host], remoteSnippets: [Snippet]) {
-        for var h in remoteHosts where !hosts.contains(where: { $0.id == h.id }) {
+    /// `remoteDeleted`: ids another device deleted. They are removed here too and never re-added.
+    public func merge(remoteHosts: [Host], remoteSnippets: [Snippet], remoteDeleted: [UUID: Date] = [:]) {
+        // Audit 2026-12-07 L-1..L-3: dates clamped to now, impossible dates dropped, at most 200 new
+        // markers per pull, and the same 180-day / 1,000 prune as a local delete.
+        let now = Date()
+        let fresh = remoteDeleted.filter { $0.value >= Self.markersSince && deleted[$0.key] == nil }
+            .sorted { $0.value > $1.value }.prefix(Self.markersPerPull)
+        for (id, when) in fresh { deleted[id] = min(when, now) }
+        prune(now: now)
+        if !fresh.isEmpty {
+            let gone = Set(fresh.map(\.key))
+            hosts.removeAll { gone.contains($0.id) }; metrics.removeAll { gone.contains($0.hostID) }
+            snippets.removeAll { gone.contains($0.id) }
+        }
+        for var h in remoteHosts where !hosts.contains(where: { $0.id == h.id }) && deleted[h.id] == nil {
             guard h.validationError == nil,
                   !hosts.contains(where: { $0.hostname.lowercased() == h.hostname.lowercased() && $0.user == h.user && $0.port == h.port }) else { continue }
             h.startupCommand = ""
             h.keyID = KeyManager.defaultKeyID
             hosts.append(h)
         }
-        for var sn in remoteSnippets where !snippets.contains(where: { $0.id == sn.id }) {
+        for var sn in remoteSnippets where !snippets.contains(where: { $0.id == sn.id }) && deleted[sn.id] == nil {
             sn.runImmediately = false
             sn.command = ShellQuote.typeOnly(sn.command)   // no hidden Return / Ctrl keys inside
             sn.title = ShellQuote.typeOnly(sn.title)
@@ -135,11 +170,13 @@ public final class HostStore {
 
     public func exportJSON() -> Data { (try? JSONEncoder.vshell.encode(hosts)) ?? Data("[]".utf8) }
     public func exportSnippetsJSON() -> Data { (try? JSONEncoder.vshell.encode(snippets)) ?? Data("[]".utf8) }
+    public func exportDeletedJSON() -> Data { (try? JSONEncoder.vshell.encode(deleted)) ?? Data("{}".utf8) }
 
     private func save() {
         backing.set(exportJSON(), forKey: "hosts")
         backing.set(exportSnippetsJSON(), forKey: "snippets")
         backing.set(try? JSONEncoder.vshell.encode(metrics), forKey: "metrics")
+        backing.set(exportDeletedJSON(), forKey: "deleted")
         onChange?()
     }
 }

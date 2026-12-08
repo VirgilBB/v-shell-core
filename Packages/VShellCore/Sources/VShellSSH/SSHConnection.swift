@@ -94,6 +94,9 @@ final class AuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unchecked Sen
     let user: String
     var remaining: [SSHAuth]
     private(set) var triedPassword = false
+    /// How many times the server asked us to sign in. 0 = the connection dropped before sign-in
+    /// started (a restart, a flaky network), which is not a refused key (G0-01).
+    private(set) var asked = 0
     init(user: String, auth: [SSHAuth]) { self.user = user; self.remaining = auth }
 
     func nextAuthenticationType(availableMethods: NIOSSHAvailableUserAuthenticationMethods,
@@ -103,6 +106,7 @@ final class AuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unchecked Sen
         if availableMethods.contains(.password) { offered.append("password") }
         if availableMethods.contains(.keyboardInteractive) { offered.append("keyboard-interactive") }
         SupportLog.shared.add("server offers auth: \(offered.joined(separator: ","))")
+        asked += 1
         while !remaining.isEmpty {
             let next = remaining.removeFirst()
             switch next {
@@ -203,6 +207,8 @@ final class SessionHandler: ChannelDuplexHandler, @unchecked Sendable {
     }
     func channelInactive(context: ChannelHandlerContext) {
         onExit?(exitStatus); onExit = nil
+        // A request still waiting for its answer when the channel closes: refused, never left hanging.
+        onReply?(false); onReply = nil
         context.fireChannelInactive()
     }
     func errorCaught(context: ChannelHandlerContext, error: Error) { context.close(promise: nil) }
@@ -294,6 +300,9 @@ public final class SSHConnection: @unchecked Sendable {
             SupportLog.shared.add("login failed \(what): " + "\(error)".replacingOccurrences(of: host, with: "<host>"))
             if let hk = hostDelegate.failure { throw hk }
             if let e = error as? SSHError, case .authFailed = e { throw e }
+            // Dropped before the server ever asked for a sign-in: try again, never "key refused" (G0-01).
+            if let e = error as? SSHError, case .unreachable = e { throw e }   // timed out
+            if authDelegate.asked == 0 { throw SSHError.closed }
             if error is NIOSSHError || error is SSHError {
                 throw SSHError.authFailed(triedPassword: authDelegate.triedPassword)
             }
@@ -369,8 +378,14 @@ public final class SSHConnection: @unchecked Sendable {
         // A hostile server can answer with endless output: keep the first 256 KB, drop the rest.
         handler.onData = { d in if out.count < 262_144 { out += d.prefix(262_144 - out.count) } }
         handler.onExit = { done.succeed(($0, out)) }
-        let child = try await openSession(handler: handler)
-        try await request(child, handler, SSHChannelRequestEvent.ExecRequest(command: command, wantReply: true))
+        do {
+            let child = try await openSession(handler: handler)
+            try await request(child, handler, SSHChannelRequestEvent.ExecRequest(command: command, wantReply: true))
+        } catch {
+            // An unfulfilled NIO promise must never be dropped (it asserts in debug builds and leaks in
+            // release): the server went away while the command was starting (check8 2026-12-08).
+            handler.onExit = nil; done.fail(error); throw error
+        }
         let (status, bytes) = try await done.futureResult.get()
         return (status, String(decoding: bytes, as: UTF8.self))
     }
